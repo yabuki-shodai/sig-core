@@ -1,0 +1,21 @@
+{
+  "name": "sig-core",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "format": "pnpm format:ts && pnpm format:rust",
+    "format:check": "pnpm format:ts:check && pnpm format:rust:check",
+    "format:ts": "prettier --write .",
+    "format:ts:check": "prettier --check .",
+    "format:rust": "cargo fmt --manifest-path apps/signer-server/Cargo.toml",
+    "format:rust:check": "cargo fmt --manifest-path apps/signer-server/Cargo.toml -- --check"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "packageManager": "pnpm@10.34.5",
+  "devDependencies": {
+    "prettier": "^3.10.1"
+  }
+}

@@ -1,0 +1,16 @@
+node_modules/
+.next/
+dist/
+out/
+target/
+coverage/
+
+.env
+.env.*
+!.env.example
+
+*.pem
+*.key
+
+.DS_Store
+EOF
