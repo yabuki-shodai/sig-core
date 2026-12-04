@@ -1,0 +1,17 @@
+environment = "dev"
+signer_id   = "signer-a"
+
+# Defaults to target/lambda at the repository root.
+# lambda_zip_directory = "/absolute/path/to/SigCore/target/lambda"
+
+# Optional. Supply a certificate issued in ap-northeast-1 for each host.
+# custom_domains = {
+#   api = {
+#     domain_name     = "dev-api.example.com"
+#     certificate_arn = "arn:aws:acm:ap-northeast-1:123456789012:certificate/your-certificate-id"
+#   }
+#   admin = {
+#     domain_name     = "dev-admin-api.example.com"
+#     certificate_arn = "arn:aws:acm:ap-northeast-1:123456789012:certificate/your-admin-certificate-id"
+#   }
+# }
