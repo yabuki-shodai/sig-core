@@ -14,3 +14,14 @@ coverage/
 
 .DS_Store
 EOF
+# Terraform local state, inputs, and plan files
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfvars.json
+*.tfplan
+.terraformrc
+terraform.rc
+crash.log
+crash.*.log

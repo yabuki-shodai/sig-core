@@ -1,0 +1,10 @@
+[workspace]
+members = ["apps/signer-server"]
+resolver = "3"
+
+[workspace.metadata.lambda.env]
+AWS_LAMBDA_HTTP_IGNORE_STAGE_IN_PATH = "true"
+
+[workspace.metadata.lambda.watch.router]
+"/health" = [{ method = "GET", function = "signer-server" }]
+"/wallet" = [{ method = "POST", function = "signer-server" }]
