@@ -1,3 +1,4 @@
+# 各環境から共有モジュールに渡す入力値。
 variable "environment" {
   type = string
 }

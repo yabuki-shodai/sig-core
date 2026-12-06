@@ -1,3 +1,4 @@
+# 開発環境で使う Terraform と AWS プロバイダーの設定。
 terraform {
   required_version = ">= 1.10, < 2.0"
 

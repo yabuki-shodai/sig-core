@@ -1,3 +1,4 @@
+# 共有モジュールで開発環境の Signer Server を構成する。
 module "signer" {
   source = "../../modules/signer-server"
 

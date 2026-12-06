@@ -1,3 +1,4 @@
+# 本番環境で指定する値の既定値と入力条件。
 variable "environment" {
   description = "Environment name used in resource names."
   type        = string
