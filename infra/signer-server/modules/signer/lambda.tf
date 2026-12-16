@@ -1,0 +1,53 @@
+locals {
+  functions = {
+    wallet-get = {
+      environment = {
+        WALLET_TABLE_NAME = local.wallet_table_name
+      }
+      permissions = [{
+        Effect   = "Allow"
+        Action   = ["dynamodb:GetItem"]
+        Resource = local.wallet_table_arn
+      }]
+    }
+    wallet-create = {
+      environment = {
+        BITCOIN_NETWORK   = var.bitcoin_network
+        WALLET_TABLE_NAME = local.wallet_table_name
+        WALLET_KMS_KEY_ID = local.wallet_kms_arn
+      }
+      permissions = [{
+        Effect   = "Allow"
+        Action   = ["dynamodb:PutItem"]
+        Resource = local.wallet_table_arn
+        }, {
+        Effect   = "Allow"
+        Action   = ["kms:Encrypt"]
+        Resource = local.wallet_kms_arn
+      }]
+    }
+  }
+}
+
+resource "aws_cloudwatch_log_group" "lambda" {
+  for_each = local.functions
+  name     = "/aws/lambda/${local.signer_name}-${each.key}"
+}
+
+resource "aws_lambda_function" "signer" {
+  for_each = local.functions
+
+  function_name    = "${local.signer_name}-${each.key}"
+  role             = aws_iam_role.lambda[each.key].arn
+  runtime          = "nodejs24.x"
+  handler          = "${each.key}.handler"
+  filename         = "${var.artifact_directory}/${each.key}.zip"
+  source_code_hash = filebase64sha256("${var.artifact_directory}/${each.key}.zip")
+  timeout          = 15
+
+  environment {
+    variables = each.value.environment
+  }
+
+  depends_on = [aws_iam_role_policy.lambda]
+}

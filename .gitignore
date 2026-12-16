@@ -5,6 +5,10 @@ out/
 target/
 coverage/
 
+/infra/signer-server/**/.terraform/
+/infra/signer-server/**/*.tfstate*
+/infra/signer-server/**/*.tfplan
+
 .env
 .env.*
 !.env.example

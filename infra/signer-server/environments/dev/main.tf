@@ -1,0 +1,37 @@
+terraform {
+  required_version = ">= 1.5"
+
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~> 6.0"
+    }
+  }
+}
+
+provider "aws" {
+  region = var.aws_region
+}
+
+locals {
+  signer = var.signers[terraform.workspace]
+}
+
+module "signer" {
+  source = "../../modules/signer"
+
+  signer_name        = terraform.workspace
+  environment        = "dev"
+  stage_name         = coalesce(local.signer.stage_name, "dev")
+  bitcoin_network    = var.bitcoin_network
+  existing           = local.signer.existing
+  artifact_directory = "${path.root}/../../../../apps/signer-server/dist/lambda"
+}
+
+output "invoke_url" {
+  value = module.signer.invoke_url
+}
+
+output "wallet_create_invoke_arn" {
+  value = module.signer.wallet_create_invoke_arn
+}
