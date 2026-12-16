@@ -11,7 +11,7 @@ SigCore/
 │   ├── wallet-server/     # TypeScript
 │   ├── approval-admin/    # TypeScript
 │   ├── approval-server/   # TypeScript
-│   └── signer-server/     # Rust
+│   └── signer-server/     # TypeScript (AWS Lambda)
 │
 ├── packages/
 │   ├── bitcoin/
