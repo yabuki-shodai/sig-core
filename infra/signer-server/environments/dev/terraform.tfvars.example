@@ -1,0 +1,9 @@
+signers = {
+  signer-a = {
+    custom_domain = {
+      domain_name     = "dev-api.sig-core.example.com"
+      certificate_arn = "arn:aws:acm:ap-northeast-1:123456789012:certificate/00000000-0000-0000-0000-000000000000"
+    }
+  }
+  signer-b = {}
+}

@@ -23,6 +23,7 @@ module "signer" {
   signer_name        = terraform.workspace
   environment        = "dev"
   stage_name         = coalesce(local.signer.stage_name, "dev")
+  custom_domain      = local.signer.custom_domain
   bitcoin_network    = var.bitcoin_network
   existing           = local.signer.existing
   artifact_directory = "${path.root}/../../../../apps/signer-server/dist/lambda"
@@ -30,6 +31,10 @@ module "signer" {
 
 output "invoke_url" {
   value = module.signer.invoke_url
+}
+
+output "custom_domain_dns_record" {
+  value = module.signer.custom_domain_dns_record
 }
 
 output "wallet_create_invoke_arn" {

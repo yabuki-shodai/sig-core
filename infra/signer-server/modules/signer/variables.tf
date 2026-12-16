@@ -20,6 +20,15 @@ variable "stage_name" {
   default = "prod"
 }
 
+variable "custom_domain" {
+  description = "API Gateway custom domain. Supply a certificate ARN to create the domain."
+  type = object({
+    domain_name     = string
+    certificate_arn = optional(string)
+  })
+  default = null
+}
+
 variable "bitcoin_network" {
   type    = string
   default = "mainnet"

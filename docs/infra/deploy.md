@@ -69,6 +69,21 @@ IAM 認証なしで取得できる環境での確認。
 curl -i "$(terraform output -raw invoke_url)/wallet"
 ```
 
+## カスタムドメインで `/wallet` を公開する場合
+
+`terraform.tfvars` の対象 Signer にドメイン名を設定。API Gateway にドメインを新規登録する場合は、同じリージョンの ACM 証明書 ARN も指定。
+
+```hcl
+signers = {
+  signer-a = {
+    custom_domain = {
+      domain_name = "dev-api.example.com"
+      # certificate_arn = "arn:aws:acm:ap-northeast-1:123456789012:certificate/CERTIFICATE_ID"
+    }
+  }
+}
+```
+
 ## 既存 API の取り込み（該当する場合のみ）
 
 `vi terraform.tfvars` で対象の Signer に実際の名前と認証設定を記入。
