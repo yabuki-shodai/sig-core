@@ -1,5 +1,15 @@
 output "invoke_url" {
-  value = aws_api_gateway_stage.signer.invoke_url
+  value = var.custom_domain == null ? aws_api_gateway_stage.signer.invoke_url : "https://${aws_api_gateway_base_path_mapping.root[0].domain_name}"
+}
+
+output "custom_domain_dns_record" {
+  value = one([
+    for domain in aws_api_gateway_domain_name.custom : {
+      name          = domain.domain_name
+      target        = domain.regional_domain_name
+      alias_zone_id = domain.regional_zone_id
+    }
+  ])
 }
 
 output "wallet_create_invoke_arn" {
