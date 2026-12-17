@@ -120,6 +120,12 @@ importers:
 
   apps/signer-server:
     dependencies:
+      bitcoin:
+        specifier: workspace:*
+        version: link:../../packages/bitcoin
+      types:
+        specifier: workspace:*
+        version: link:../../packages/types
       '@aws-sdk/client-dynamodb':
         specifier: ^3.0.0
         version: 3.1185.0
@@ -203,6 +209,18 @@ importers:
 
   apps/wallet-server:
     dependencies:
+      '@aws-sdk/credential-provider-node':
+        specifier: ^3.972.101
+        version: 3.972.101
+      aws4fetch:
+        specifier: ^1.0.20
+        version: 1.0.20
+      bitcoin:
+        specifier: workspace:*
+        version: link:../../packages/bitcoin
+      types:
+        specifier: workspace:*
+        version: link:../../packages/types
       '@nestjs/common':
         specifier: ^12.0.1
         version: 12.6.3(reflect-metadata@0.2.2)(rxjs@7.8.2)
@@ -271,11 +289,24 @@ importers:
         specifier: ^4.1.2
         version: 4.1.12(@types/node@24.19.4)(@vitest/coverage-v8@4.1.12)(vite@8.4.0(@types/node@24.19.4)(jiti@2.7.0))
 
-  packages/bitcoin: {}
+  packages/bitcoin:
+    dependencies:
+      '@scure/base':
+        specifier: ^2.4.0
+        version: 2.4.0
+      '@scure/bip32':
+        specifier: ^2.4.0
+        version: 2.4.0
+      types:
+        specifier: workspace:*
+        version: link:../types
 
   packages/types: {}
 
 packages:
+
+  aws4fetch@1.0.20:
+    resolution: {integrity: sha512-/djoAN709iY65ETD6LKCtyyEI04XIBP5xVvfmNxsEP0uJB5tyaGBztSryRr4HqMStr9R06PisQE7m9zDTXKu6g==}
 
   '@alloc/quick-lru@5.3.0':
     resolution: {integrity: sha512-U4+70Pc5ZS9osnCBCE5Jha/ciHM+Yp+CNMNC/7HvYbNRk1Ldd+f7qO65W5qfhu/TCv+/ozljlXXe9Nj8419DMA==}
@@ -4129,6 +4160,8 @@ packages:
     resolution: {integrity: sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==}
 
 snapshots:
+
+  aws4fetch@1.0.20: {}
 
   '@alloc/quick-lru@5.3.0': {}
 

@@ -17,7 +17,7 @@ export async function createWallet(): Promise<WalletResponse> {
   const tableName = walletSetting('WALLET_TABLE_NAME');
   const id = randomUUID();
   const createdAt = new Date().toISOString();
-  const { extendedPublicKey, encryptedSeed } = await walletKeys.create(
+  const { extendedPublicKey, keyInfo, encryptedSeed } = await walletKeys.create(
     keyId,
     network,
   );
@@ -27,6 +27,6 @@ export async function createWallet(): Promise<WalletResponse> {
     extended_public_key: extendedPublicKey,
     created_at: createdAt,
   };
-  await insertWallet(tableName, wallet, encryptedSeed);
+  await insertWallet(tableName, wallet, encryptedSeed, keyInfo);
   return wallet;
 }

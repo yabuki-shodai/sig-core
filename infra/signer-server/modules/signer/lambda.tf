@@ -1,15 +1,17 @@
 locals {
-  functions = {
-    wallet-get = {
-      environment = {
-        WALLET_TABLE_NAME = local.wallet_table_name
-      }
-      permissions = [{
-        Effect   = "Allow"
-        Action   = ["dynamodb:GetItem"]
-        Resource = local.wallet_table_arn
-      }]
+  wallet_reader = {
+    environment = {
+      WALLET_TABLE_NAME = local.wallet_table_name
     }
+    permissions = [{
+      Effect   = "Allow"
+      Action   = ["dynamodb:GetItem"]
+      Resource = local.wallet_table_arn
+    }]
+  }
+  functions = {
+    wallet-get      = local.wallet_reader
+    wallet-key-info = local.wallet_reader
     wallet-create = {
       environment = {
         BITCOIN_NETWORK   = var.bitcoin_network

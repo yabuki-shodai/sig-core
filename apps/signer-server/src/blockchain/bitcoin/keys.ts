@@ -1,17 +1,34 @@
 import { HDKey } from '@scure/bip32';
 
-export type BitcoinNetwork = 'mainnet' | 'testnet';
+import { accountPath, testnetVersions } from 'bitcoin';
+import type { BitcoinNetwork } from 'types';
 
-const testnetVersions = { public: 0x043587cf, private: 0x04358394 };
-
-export function deriveMasterXpub(
-  seed: Uint8Array,
-  network: BitcoinNetwork,
-): string {
+export function deriveWalletKeys(seed: Uint8Array, network: BitcoinNetwork) {
   const versions = network === 'testnet' ? testnetVersions : undefined;
   const masterKey = HDKey.fromMasterSeed(seed, versions);
   try {
-    return masterKey.publicExtendedKey;
+    const path = accountPath(network);
+    let key = masterKey;
+    try {
+      for (const segment of path.split('/').slice(1)) {
+        const next = key.deriveChild(0x80000000 + Number(segment.slice(0, -1)));
+        if (key !== masterKey) key.wipePrivateData();
+        key = next;
+      }
+      return {
+        extendedPublicKey: masterKey.publicExtendedKey,
+        keyInfo: {
+          network,
+          master_fingerprint: masterKey.fingerprint
+            .toString(16)
+            .padStart(8, '0'),
+          derivation_path: path,
+          account_extended_public_key: key.publicExtendedKey,
+        },
+      };
+    } finally {
+      key.wipePrivateData();
+    }
   } finally {
     masterKey.wipePrivateData();
   }

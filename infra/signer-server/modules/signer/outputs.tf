@@ -15,3 +15,7 @@ output "custom_domain_dns_record" {
 output "wallet_create_invoke_arn" {
   value = "${local.rest_api_arn}/${var.stage_name}/POST/wallet"
 }
+
+output "wallet_key_info_invoke_arn" {
+  value = "${local.rest_api_arn}/${var.stage_name}/GET/wallet/key-info"
+}

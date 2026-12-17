@@ -4,6 +4,7 @@ set -eu
 tsc --noEmit
 set -- \
   wallet-create=src/handlers/wallet/create-handler.ts \
+  wallet-key-info=src/handlers/wallet/key-info-handler.ts \
   wallet-get=src/handlers/wallet/get-handler.ts
 esbuild "$@" --bundle --platform=node --target=node24 --format=cjs --outdir=dist/lambda
 

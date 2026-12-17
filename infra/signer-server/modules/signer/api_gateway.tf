@@ -5,19 +5,23 @@ locals {
 
   paths = toset(["wallet"])
   routes = {
-    wallet-get    = { path = "wallet", method = "GET", function = "wallet-get" }
-    wallet-head   = { path = "wallet", method = "HEAD", function = "wallet-get" }
-    wallet-create = { path = "wallet", method = "POST", function = "wallet-create" }
-    wallet-other  = { path = "wallet", method = "ANY", function = "wallet-get" }
+    wallet-key-info = { path = "wallet/key-info", method = "GET", function = "wallet-key-info" }
+    wallet-get      = { path = "wallet", method = "GET", function = "wallet-get" }
+    wallet-head     = { path = "wallet", method = "HEAD", function = "wallet-get" }
+    wallet-create   = { path = "wallet", method = "POST", function = "wallet-create" }
+    wallet-other    = { path = "wallet", method = "ANY", function = "wallet-get" }
   }
-  route_authorization = merge(var.existing.wallet_route_authorization, {
-    POST = {
-      authorization        = "AWS_IAM"
-      authorizer_id        = null
-      authorization_scopes = null
-      api_key_required     = false
-    }
-  })
+  iam_auth = {
+    authorization        = "AWS_IAM"
+    authorizer_id        = null
+    authorization_scopes = null
+    api_key_required     = false
+  }
+  route_authorization = {
+    for key, route in local.routes : key => (
+      contains(["wallet-key-info", "wallet-create"], key) ? local.iam_auth : lookup(var.existing.wallet_route_authorization, route.method, null)
+    )
+  }
 }
 
 resource "aws_api_gateway_rest_api" "signer" {
@@ -42,16 +46,22 @@ resource "aws_api_gateway_resource" "path" {
   path_part   = each.key
 }
 
+resource "aws_api_gateway_resource" "key_info" {
+  rest_api_id = local.rest_api_id
+  parent_id   = aws_api_gateway_resource.path["wallet"].id
+  path_part   = "key-info"
+}
+
 resource "aws_api_gateway_method" "route" {
   for_each = local.routes
 
   rest_api_id          = local.rest_api_id
-  resource_id          = aws_api_gateway_resource.path[each.value.path].id
+  resource_id          = each.key == "wallet-key-info" ? aws_api_gateway_resource.key_info.id : aws_api_gateway_resource.path[each.value.path].id
   http_method          = each.value.method
-  authorization        = try(local.route_authorization[each.value.method].authorization, "NONE")
-  authorizer_id        = try(local.route_authorization[each.value.method].authorizer_id, null)
-  authorization_scopes = try(local.route_authorization[each.value.method].authorization_scopes, null)
-  api_key_required     = try(local.route_authorization[each.value.method].api_key_required, false)
+  authorization        = try(local.route_authorization[each.key].authorization, "NONE")
+  authorizer_id        = try(local.route_authorization[each.key].authorizer_id, null)
+  authorization_scopes = try(local.route_authorization[each.key].authorization_scopes, null)
+  api_key_required     = try(local.route_authorization[each.key].api_key_required, false)
 }
 
 resource "aws_api_gateway_integration" "lambda" {

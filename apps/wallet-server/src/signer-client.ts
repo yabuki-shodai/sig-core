@@ -1,0 +1,53 @@
+import { defaultProvider } from '@aws-sdk/credential-provider-node';
+import { AwsClient } from 'aws4fetch';
+import {
+  ConflictException,
+  Injectable,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import type { KeyInfo } from 'types';
+
+@Injectable()
+export class SignerClient {
+  private readonly credentials = defaultProvider();
+
+  async read(slot: 'A' | 'B'): Promise<KeyInfo> {
+    const base = process.env[`SIGNER_${slot}_URL`];
+    if (!base) throw new ServiceUnavailableException('Signer not configured');
+    try {
+      const url = new URL(base);
+      if (
+        url.protocol !== 'https:' ||
+        url.username ||
+        url.password ||
+        url.search ||
+        url.hash
+      ) {
+        throw new Error('Invalid signer endpoint');
+      }
+      url.pathname = url.pathname.replace(/\/$/, '') + '/wallet/key-info';
+      const { accessKeyId, secretAccessKey, sessionToken } =
+        await this.credentials();
+      const client = new AwsClient({
+        accessKeyId,
+        secretAccessKey,
+        sessionToken,
+        service: 'execute-api',
+        region: process.env.AWS_REGION || 'ap-northeast-1',
+        retries: 0,
+      });
+      const response = await client.fetch(url.href, {
+        method: 'GET',
+        redirect: 'error',
+        signal: AbortSignal.timeout(5000),
+      });
+      if ([404, 409].includes(response.status))
+        throw new ConflictException('Signer not initialized');
+      if (!response.ok) throw new Error('Signer unavailable');
+      return (await response.json()) as KeyInfo;
+    } catch (error) {
+      if (error instanceof ConflictException) throw error;
+      throw new ServiceUnavailableException('Signer unavailable');
+    }
+  }
+}
