@@ -1,0 +1,97 @@
+# Bitcoin 2-of-2 ウォレットの基本設計
+
+**決定事項**　送金には Signer A と Signer B の両方の署名を必要とする。第三の鍵や片方だけで送金できる経路は設けない。
+
+**初期実装**　Bitcoin testnet で、固定の Signer ペアから 1 つのウォレットを登録し、最初の受取アドレスを再現する。DB は Node.js 標準の SQLite を使用する。管理画面・承認・送金・復旧は今後の作業。
+
+## ローカルでの起動
+
+Node.js 24.13 以降と pnpm 10.34.5 を使用する。下記はリポジトリのルートから実行する。テストは AWS への接続不要。
+
+```sh
+pnpm --filter wallet-server... --filter signer-server... install --frozen-lockfile
+pnpm --filter signer-server test
+pnpm --filter wallet-server test
+pnpm --filter wallet-server test:e2e
+pnpm --filter wallet-server build
+```
+
+実際の登録には [dev デプロイ手順](../infra/deploy.md) に沿って更新した独立した testnet Signer が 2 台必要。各 Signer の Terraform 出力 `wallet_key_info_invoke_arn` に対する `execute-api:Invoke` のみを呼び出し元に許可する。
+
+1. [設定例](../../apps/wallet-server/.env.example) を同じディレクトリの `.env` にコピーする。各 URL に Terraform の `invoke_url`、ID に初期化時のウォレット ID を設定する。`SIGNER_A_TPUB` と `SIGNER_B_TPUB` には各 Signer の管理者が初期化時に確認した `account_extended_public_key` を設定する。マスター拡張公開鍵とは異なる。AWS の認証情報は SDK の標準プロバイダーから取得する。
+2. 管理用と閲覧用に異なる十分長いランダムなトークンを設定する。未設定のトークンは使用できない。DB パスは起動時の作業ディレクトリ基準。機密情報を含むためファイルへのアクセスを制限する。
+3. `cd apps/wallet-server` の後、`node --env-file=.env dist/main.js` で起動。開発用の固定トークン認証なので外部に公開しない。
+4. `Authorization: Bearer <管理用トークン>` を付けて `POST /wallets` を呼ぶ。応答の ID を使い、管理用または閲覧用のトークンで `GET /wallets/{id}` を呼ぶ。DB に保存した最初のアドレスを返す。追加アドレスの発行は行わない。
+
+## 責務
+
+| コンポーネント | 担当 |
+| --- | --- |
+| wallet-admin | 登録状態と受取アドレスの表示、送金申請 |
+| wallet-server | 公開鍵情報の照合、ウォレット登録、アドレス管理。将来は送金案の作成と署名の集約も担当 |
+| approval-admin / approval-server | 送金内容の確認、承認・却下と履歴の管理。業務上の承認人数は署名数と独立して決める |
+| signer-server A / B | それぞれ自分の鍵を管理し、公開情報を提供する。将来は承認対象と送金内容の一致を各自で検証して署名する |
+| packages/bitcoin | 公開鍵の検証、アドレス導出、スクリプト生成を共通化する |
+| packages/types | サービス間で共有する API の型を定義する |
+
+Signer ごとに実行権限、KMS 鍵、DynamoDB テーブルを分離する。wallet-server と approval-server にはシードの読み取り・復号権限を与えない。
+
+## 現行 Signer との接続
+
+[現行のリポジトリ実装](../../apps/signer-server/src/repositories/wallet-repository.ts) はテーブルごとに固定キー `WALLET` を使う。運用担当者が各 Signer を個別に初期化する。
+
+| 現行 API | 動作 |
+| --- | --- |
+| POST /wallet | IAM 認証で作成。成功時 200、作成済みなら 409 |
+| GET /wallet | id、extended_public_key、created_at を返す。未作成なら 404 |
+| HEAD /wallet | GET と同じステータスを本文なしで返す |
+
+[現行の鍵導出](../../apps/signer-server/src/blockchain/bitcoin/keys.ts) が返すのはマスター拡張公開鍵。[BIP32](https://bips.dev/32/) では拡張公開鍵から強化導出できないため、[BIP48](https://bips.dev/48/) の P2WSH 用の階層までは各 Signer 内で導出する。
+
+### Signer の拡張
+
+- 既存の `extended_public_key` の意味を維持し、IAM 認証付きの `GET /wallet/key-info` を追加する。
+- 応答は `id`、`network`、`master_fingerprint`、`derivation_path`、`account_extended_public_key`。最後の項目には testnet の `m/48'/1'/0'/2'` に対応する拡張公開鍵を返す。
+- dev では旧形式の鍵を引き継がず、[新しい Signer A・B を初期化する](../infra/deploy.md)。旧レコードの移行・削除は行わない。公開情報が不足する旧レコードへの `GET /wallet/key-info` は 409 を返す。
+
+## wallet-server の登録 API
+
+1. 管理権限のある利用者が本文なしで `POST /wallets` を呼ぶ。接続先、ウォレット ID、アカウント拡張公開鍵は事前に設定し、登録時の応答から自動設定しない。
+2. wallet-server が A・B の公開情報を取得する。片方が未初期化でも自動で鍵を作らない。
+3. 各 ID、ネットワーク、導出パス、拡張公開鍵の形式・深さを検証する。同一 ID、同一公開鍵、設定との不一致は拒否する。
+4. 両方の拡張公開鍵から受取用の `0/0` を導出し、圧縮公開鍵を [BIP67](https://bips.dev/67/) に従ってバイト順に並べる。2-of-2 のスクリプトから P2WSH アドレスを生成する。順序はアドレスごとに決める。お釣り用は `1/index` を使う。
+5. ウォレット、鍵情報 2 件、受取アドレスを単一トランザクションで保存する。応答は `id`、`network`、`threshold`、`signer_count`、`first_receive_address` とする。
+
+| 結果 | HTTP | 保存処理 |
+| --- | --- | --- |
+| 初回登録 | 201 | まとめて作成 |
+| 同じペア・同じ鍵情報で再試行 | 200 | 同じ ID とアドレスを返す |
+| 未初期化、鍵の変更、検証失敗 | 409 | 登録・上書きをしない |
+| Signer の設定不足、タイムアウトや障害 | 503 | 部分保存しない |
+
+`GET /wallets/{id}` は保存済みの ID と公開鍵を設定値と照合し、最初の受取アドレスを再計算する。鍵やアドレスに不整合があれば 409 を返し、アドレスを表示しない。未登録なら 404。取得時に Signer への通信は行わない。
+
+## データモデル
+
+| テーブル | 主な列 | 制約 |
+| --- | --- | --- |
+| wallets | id, network, signer_pair_id, threshold, script_type, created_at | network と設定上の固定ペア ID で一意。threshold は 2、script_type は p2wsh |
+| wallet_signers | wallet_id, slot, signer_wallet_id, master_fingerprint, derivation_path, account_extended_public_key | wallet_id ごとに A・B 各 1 件。鍵情報は登録後に上書きしない |
+| wallet_addresses | wallet_id, chain, address_index, address | wallet_id、chain、address_index の組で一意 |
+
+同時登録で一意制約に抵触した場合は既存レコードを再読込し、両方の鍵情報が一致した場合だけ再試行成功とする。
+
+## 障害時と復旧
+
+片方が停止すると新たな送金はできない。片方の鍵を復元できなければ既存資金を動かせない。新しい鍵を登録しても復旧できない。
+
+- 障害や鍵の不一致を検出したら新規アドレス発行と送金を停止し、既存情報の閲覧のみ許可する。
+- 各 Signer の暗号化済みシード、対応する KMS 鍵の利用可能性、ウォレットの公開情報と導出位置を復旧対象とする。暗号化済みシードだけでは復元できない。
+- 本番入金前に、隔離した検証環境で A・B を個別に復旧し、既存アドレスの再現と両署名によるテスト送金を確認する。
+
+## 初期実装の受け入れ条件
+
+- 固定したテスト鍵で期待する testnet アドレスと一致し、A・B の取得順を反転しても変わらない。
+- マスター拡張公開鍵の誤用、鍵の重複、ネットワーク違い、片方の取得失敗では登録されない。
+- 再試行と同時リクエストでウォレットやアドレスが重複しない。登録後に片方の鍵が変わっても既存情報が維持される。
+- 署名機能の実装時には、片方の署名だけでは送金が成立しないことも検証する。

@@ -40,3 +40,7 @@ output "custom_domain_dns_record" {
 output "wallet_create_invoke_arn" {
   value = module.signer.wallet_create_invoke_arn
 }
+
+output "wallet_key_info_invoke_arn" {
+  value = module.signer.wallet_key_info_invoke_arn
+}

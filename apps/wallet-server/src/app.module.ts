@@ -2,6 +2,9 @@ import { Module } from '@nestjs/common';
 import { createObserveModule } from '@nestjs/observe';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
+import { WalletController } from './wallet.controller.js';
+import { WalletStore } from './wallet-store.js';
+import { SignerClient } from './signer-client.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
@@ -16,7 +19,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
       serviceId: 'wallet-server',
     }),
   ],
-  controllers: [AppController],
-  providers: [AppService],
+  controllers: [AppController, WalletController],
+  providers: [AppService, WalletStore, SignerClient],
 })
 export class AppModule {}

@@ -4,6 +4,9 @@ dist/
 out/
 target/
 coverage/
+*.sqlite
+*.sqlite-*
+*.tsbuildinfo
 
 /infra/signer-server/**/.terraform/
 /infra/signer-server/**/*.tfstate*

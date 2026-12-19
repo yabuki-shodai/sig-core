@@ -1,9 +1,11 @@
 # Signer Server の dev デプロイ
 
+今回の 2-of-2 構成は testnet で新しい鍵を作成する。旧環境のテーブルや KMS 鍵は取り込まず、既存データはそのまま残す。以下の例では未使用のワークスペース名を使う。
+
 ## 1. ビルド（リポジトリのルート）
 
 ```sh
-pnpm install --filter signer-server --frozen-lockfile
+pnpm --filter signer-server... install --frozen-lockfile
 pnpm --filter signer-server build
 ```
 
@@ -27,27 +29,27 @@ cat terraform.tfvars
 
 ```hcl
 signers = {
-  signer-a = {}
-  signer-b = {}
+  signer-a-bip48 = {}
+  signer-b-bip48 = {}
 }
 ```
 
-既存 API を使う場合は「既存 API の取り込み」を参照。
+既存の `signers` 設定がある場合は上記の 2 件を追記する。`bitcoin_network` が `testnet`（dev の既定値）であることを確認する。
 
 ## 4. Signer を選択
 
 ```sh
 terraform init
-terraform workspace select signer-a
+terraform workspace list
 ```
 
-初回でワークスペースがなければ次を実行。
+初回は未使用の名前で作成する。再デプロイ時は `terraform workspace select signer-a-bip48` で選択する。
 
 ```sh
-terraform workspace new signer-a
+terraform workspace new signer-a-bip48
 ```
 
-Signer B は `signer-b` を指定。
+Signer A の手順 5 を終えたら、Signer B についても `signer-b-bip48` を指定して手順 4・5 を実施する。
 
 ## 5. デプロイと確認
 
@@ -61,7 +63,12 @@ terraform plan
 terraform apply
 terraform output -raw invoke_url
 terraform output -raw wallet_create_invoke_arn
+terraform output -raw wallet_key_info_invoke_arn
 ```
+
+各 Signer の初回のみ、IAM 認証付きで `POST /wallet` を実行する。409 の場合は既存データを削除せず、接続先を確認する。
+
+各 Signer の管理者は初期化時に `GET /wallet/key-info` の ID と testnet 設定を確認する。対象の DynamoDB テーブルで同じ ID の `account_extended_public_key` と照合し、確認した値を [wallet-server の設定](../architecture/bitcoin-2-of-2.md) に反映する。wallet-server にテーブルの読み取り権限は付与しない。以前のペアが SQLite に登録済みの場合は、`WALLET_DB_PATH` に新しいファイル名を指定する。
 
 IAM 認証なしで取得できる環境での確認。
 

@@ -18,11 +18,11 @@ const walletTableName = 'wallets-test';
 const kmsKeyId = 'test-key';
 const encryptedSeed = Uint8Array.of(1, 2, 3);
 
-export function mockWalletAws() {
+export function mockWalletAws(initialWallet?: Record<string, AttributeValue>) {
   vi.stubEnv('WALLET_TABLE_NAME', walletTableName);
   vi.stubEnv('WALLET_KMS_KEY_ID', kmsKeyId);
   mockKmsEncryption();
-  mockWalletTable();
+  mockWalletTable(initialWallet);
 }
 
 function mockKmsEncryption() {
@@ -39,13 +39,13 @@ function mockKmsEncryption() {
   });
 }
 
-function mockWalletTable() {
+function mockWalletTable(initialWallet?: Record<string, AttributeValue>) {
   const dynamoDB: {
     send(
       command: GetItemCommand | PutItemCommand,
     ): Promise<GetItemCommandOutput | PutItemCommandOutput>;
   } = DynamoDBClient.prototype;
-  let storedWallet: Record<string, AttributeValue> | undefined;
+  let storedWallet = initialWallet;
 
   vi.spyOn(dynamoDB, 'send').mockImplementation((command) => {
     expect(command.input.TableName).toBe(walletTableName);
