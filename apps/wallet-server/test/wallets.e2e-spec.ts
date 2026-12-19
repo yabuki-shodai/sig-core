@@ -109,6 +109,21 @@ describe('testnet wallet registration', () => {
     expect(calls).toBe(6);
   });
 
+  it('lists only the verified wallet without contacting signers', async () => {
+    const list = (token = 'reader') =>
+      request(app.getHttpServer())
+        .get('/wallets')
+        .set('Authorization', 'Bearer ' + token);
+    await list('invalid').expect(401);
+    await list().expect(200, []);
+    const { body } = await post().expect(201);
+    await list().expect(200, [body]);
+    await list('admin').expect(200, [body]);
+    vi.stubEnv('SIGNER_A_ID', 'changed');
+    await list().expect(409);
+    expect(calls).toBe(2);
+  });
+
   it('rejects missing or insufficient permissions', async () => {
     await request(app.getHttpServer())
       .post('/wallets')
