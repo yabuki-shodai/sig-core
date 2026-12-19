@@ -2,34 +2,12 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
-  ServiceUnavailableException,
   type OnModuleDestroy,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { testnetAddress } from 'bitcoin';
+import type { WalletResponse } from '../dto/wallet-response.js';
 import type { KeyInfo } from 'types';
-
-function verifySigner(slot: 'A' | 'B', key: KeyInfo) {
-  const id = process.env[`SIGNER_${slot}_ID`];
-  const tpub = process.env[`SIGNER_${slot}_TPUB`];
-  if (!id || !tpub) {
-    throw new ServiceUnavailableException(`Signer ${slot} not configured`);
-  }
-  if (key?.id !== id || key.account_extended_public_key !== tpub) {
-    throw new ConflictException(`Signer ${slot} does not match configuration`);
-  }
-}
-
-function firstAddress(a: KeyInfo, b: KeyInfo) {
-  verifySigner('A', a);
-  verifySigner('B', b);
-  try {
-    return testnetAddress(a, b, 0, 0);
-  } catch {
-    throw new ConflictException('Invalid signer pair');
-  }
-}
 
 const schema = `
   PRAGMA busy_timeout = 5000;
@@ -55,7 +33,7 @@ const schema = `
 `;
 
 @Injectable()
-export class WalletStore implements OnModuleDestroy {
+export class WalletRepository implements OnModuleDestroy {
   private database?: DatabaseSync;
 
   private get db() {
@@ -85,7 +63,7 @@ export class WalletStore implements OnModuleDestroy {
       )
       .get(id);
     if (!wallet) throw new NotFoundException();
-    return wallet;
+    return wallet as WalletResponse;
   }
 
   get(id: string) {
@@ -100,23 +78,23 @@ export class WalletStore implements OnModuleDestroy {
     `,
       )
       .all(id) as unknown as KeyInfo[];
-    if (!a || !b || firstAddress(a, b) !== wallet.first_receive_address) {
-      throw new ConflictException('Address mismatch');
-    }
-    return wallet;
+    return { wallet, a, b };
   }
 
-  register(a: KeyInfo, b: KeyInfo) {
-    const address = firstAddress(a, b);
+  findPair() {
+    return this.db
+      .prepare(
+        "SELECT id FROM wallets WHERE network='testnet' AND signer_pair_id='A+B'",
+      )
+      .get();
+  }
+
+  register(a: KeyInfo, b: KeyInfo, address: string) {
     const db = this.db;
     db.exec('BEGIN IMMEDIATE');
     try {
       // The single configured pair is fixed, even if an operator changes an endpoint or ID.
-      const existing = db
-        .prepare(
-          "SELECT id FROM wallets WHERE network='testnet' AND signer_pair_id='A+B'",
-        )
-        .get();
+      const existing = this.findPair();
       const id = existing ? String(existing.id) : randomUUID();
       if (!existing) {
         db.prepare(
