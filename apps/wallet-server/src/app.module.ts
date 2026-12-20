@@ -1,3 +1,6 @@
+import { ApiKeyGuard } from './auth/api-key.guard.js';
+import { APP_GUARD } from '@nestjs/core';
+import { AuthGuard } from './auth/auth.guard.js';
 import { Access } from './auth/access.js';
 import { AuthHandler } from './auth/auth-handler.js';
 import { CognitoClient } from './clients/cognito-client.js';
@@ -32,6 +35,8 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     GetWalletHandler,
   ],
   providers: [
+    { provide: APP_GUARD, useClass: ApiKeyGuard },
+    { provide: APP_GUARD, useClass: AuthGuard },
     Access,
     CognitoClient,
     AppService,

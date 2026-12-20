@@ -1,23 +1,19 @@
-import { Controller, Get, Headers, Inject, Param } from '@nestjs/common';
+import { Controller, Get, Inject, Param } from '@nestjs/common';
 import { GetWallet } from '../../services/get-wallet.js';
-import { requireRead } from './authorization.js';
+import { Roles } from '../../auth/auth.guard.js';
 
+@Roles('wallet-reader', 'wallet-admin')
 @Controller('wallets')
 export class GetWalletHandler {
   constructor(@Inject(GetWallet) private readonly service: GetWallet) {}
 
   @Get()
-  list(@Headers('authorization') auth: string | undefined) {
-    requireRead(auth);
+  list() {
     return this.service.list();
   }
 
   @Get(':id')
-  get(
-    @Headers('authorization') auth: string | undefined,
-    @Param('id') id: string,
-  ) {
-    requireRead(auth);
+  get(@Param('id') id: string) {
     return this.service.get(id);
   }
 }

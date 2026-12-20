@@ -8,11 +8,9 @@ import {
   HttpCode,
   Inject,
   Post,
-  UseGuards,
 } from '@nestjs/common';
 import { CognitoClient } from '../clients/cognito-client.js';
-import { ApiKeyGuard } from './api-key.guard.js';
-import { AuthGuard, CurrentUser, SkipJwt, type Principal } from './auth.guard.js';
+import { CurrentUser, SkipJwt, type Principal } from './auth.guard.js';
 
 function field(value: unknown) {
   if (typeof value !== 'string' || !value || value.length > 8192)
@@ -20,7 +18,6 @@ function field(value: unknown) {
   return value;
 }
 
-@UseGuards(ApiKeyGuard, AuthGuard)
 @Controller('auth')
 export class AuthHandler {
   constructor(@Inject(CognitoClient) private readonly client: CognitoClient) {}

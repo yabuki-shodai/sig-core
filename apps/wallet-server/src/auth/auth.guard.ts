@@ -1,6 +1,7 @@
 import {
   CanActivate,
   ExecutionContext,
+  ForbiddenException,
   Inject,
   Injectable,
   UnauthorizedException,
@@ -13,6 +14,10 @@ import { Access } from './access.js';
 
 export type Principal = Awaited<ReturnType<Access['verify']>>;
 type AuthRequest = Request & { user: Principal };
+const rolesMetadata =
+  Reflector.createDecorator<('wallet-admin' | 'wallet-reader')[]>();
+export const Roles = (...roles: ('wallet-admin' | 'wallet-reader')[]) =>
+  rolesMetadata(roles);
 const skipJwt = Reflector.createDecorator<boolean>();
 export const SkipJwt = () => skipJwt(true);
 export const CurrentUser = createParamDecorator(
@@ -36,6 +41,12 @@ export class AuthGuard implements CanActivate {
     )?.[1];
     if (!token) throw new UnauthorizedException();
     const user = await this.access.verify(token);
+    const roles = this.reflector.getAllAndOverride(rolesMetadata, [
+      ctx.getHandler(),
+      ctx.getClass(),
+    ]);
+    if (roles && !roles.some((role) => user.groups.includes(role)))
+      throw new ForbiddenException();
     await this.cognito.checkSession(token);
     request.user = user;
     return true;

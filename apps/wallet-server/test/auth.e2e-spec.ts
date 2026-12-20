@@ -81,6 +81,10 @@ describe('Cognito authentication', () => {
       .set('X-API-Key', 'fake-api-key')
       .send({ user: 'alice', password: 'temporary' })
       .expect(401);
+    await request(server)
+      .get('/wallets')
+      .set('Authorization', 'Bearer access')
+      .expect(401);
     expect(send).not.toHaveBeenCalled();
     expect(verify).not.toHaveBeenCalled();
   });
@@ -182,6 +186,10 @@ describe('Cognito authentication', () => {
       Object.assign(new Error(), { name: 'NotAuthorizedException' }),
     );
     await me().expect(401);
+    await api()
+      .get('/wallets')
+      .set('Authorization', 'Bearer access')
+      .expect(401);
   });
 
   it('rejects missing or expired exp and distinguishes permission and upstream failures', async () => {

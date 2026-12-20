@@ -1,3 +1,5 @@
+import { CognitoClient } from '../src/clients/cognito-client.js';
+import { CognitoJwtVerifier } from 'aws-jwt-verify';
 import type { INestApplication } from '@nestjs/common';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -27,7 +29,9 @@ describe('testnet wallet registration', () => {
   let calls: number;
   let dbDir: string | undefined;
   const post = () =>
-    request(app.getHttpServer())
+    request
+      .agent(app.getHttpServer())
+      .set('X-API-Key', 'test-api-key')
       .post('/wallets')
       .set('Authorization', 'Bearer admin');
 
@@ -36,8 +40,6 @@ describe('testnet wallet registration', () => {
     calls = 0;
     status = 200;
     for (const [name, value] of Object.entries({
-      WALLET_ADMIN_TOKEN: 'admin',
-      WALLET_READ_TOKEN: 'reader',
       WALLET_DB_PATH: ':memory:',
       SIGNER_A_URL: 'https://a.invalid/dev',
       SIGNER_B_URL: 'https://b.invalid/dev',
@@ -63,6 +65,21 @@ describe('testnet wallet registration', () => {
         return Response.json(second, { status });
       }),
     );
+    vi.spyOn(CognitoClient.prototype, 'checkSession').mockResolvedValue(
+      undefined,
+    );
+    vi.spyOn(CognitoJwtVerifier, 'create').mockReturnValue({
+      verify: async (token: string) => {
+        if (!['admin', 'reader', 'other'].includes(token))
+          throw new Error('invalid token');
+        return {
+          sub: 'id',
+          exp: Math.floor(Date.now() / 1000) + 900,
+          username: token,
+          'cognito:groups': ['wallet-' + token],
+        };
+      },
+    } as unknown as ReturnType<typeof CognitoJwtVerifier.create>);
     const module = await Test.createTestingModule({
       imports: [AppModule],
     }).compile();
@@ -76,6 +93,7 @@ describe('testnet wallet registration', () => {
       rmSync(dbDir, { recursive: true });
       dbDir = undefined;
     }
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
   });
@@ -102,7 +120,9 @@ describe('testnet wallet registration', () => {
     second = { ...b, ...fixture(3).keyInfo };
     await post().expect(409);
     expect(calls).toBe(6);
-    await request(app.getHttpServer())
+    await request
+      .agent(app.getHttpServer())
+      .set('X-API-Key', 'test-api-key')
       .get('/wallets/' + wallet.id)
       .set('Authorization', 'Bearer reader')
       .expect(200, wallet);
@@ -111,10 +131,13 @@ describe('testnet wallet registration', () => {
 
   it('lists only the verified wallet without contacting signers', async () => {
     const list = (token = 'reader') =>
-      request(app.getHttpServer())
+      request
+        .agent(app.getHttpServer())
+        .set('X-API-Key', 'test-api-key')
         .get('/wallets')
         .set('Authorization', 'Bearer ' + token);
     await list('invalid').expect(401);
+    await list('other').expect(403);
     await list().expect(200, []);
     const { body } = await post().expect(201);
     await list().expect(200, [body]);
@@ -125,12 +148,20 @@ describe('testnet wallet registration', () => {
   });
 
   it('rejects missing or insufficient permissions', async () => {
-    await request(app.getHttpServer())
+    await request
+      .agent(app.getHttpServer())
+      .set('X-API-Key', 'test-api-key')
       .post('/wallets')
       .set('Authorization', 'Bearer reader')
+      .expect(403);
+    await request
+      .agent(app.getHttpServer())
+      .set('X-API-Key', 'test-api-key')
+      .get('/wallets/x')
       .expect(401);
-    await request(app.getHttpServer()).get('/wallets/x').expect(401);
-    await request(app.getHttpServer())
+    await request
+      .agent(app.getHttpServer())
+      .set('X-API-Key', 'test-api-key')
       .get('/wallets/x')
       .set('Authorization', 'Bearer reader')
       .expect(404);
@@ -157,7 +188,9 @@ describe('testnet wallet registration', () => {
     vi.stubEnv('WALLET_DB_PATH', path);
     const { body } = await post().expect(201);
     const read = () =>
-      request(app.getHttpServer())
+      request
+        .agent(app.getHttpServer())
+        .set('X-API-Key', 'test-api-key')
         .get('/wallets/' + body.id)
         .set('Authorization', 'Bearer reader');
     const db = new DatabaseSync(path);

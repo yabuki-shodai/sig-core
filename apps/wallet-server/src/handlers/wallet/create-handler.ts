@@ -1,18 +1,15 @@
-import { Controller, Headers, Inject, Post, Res } from '@nestjs/common';
+import { Controller, Inject, Post, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import { CreateWallet } from '../../services/create-wallet.js';
-import { requireAdmin } from './authorization.js';
+import { Roles } from '../../auth/auth.guard.js';
 
+@Roles('wallet-admin')
 @Controller('wallets')
 export class CreateWalletHandler {
   constructor(@Inject(CreateWallet) private readonly service: CreateWallet) {}
 
   @Post()
-  async register(
-    @Headers('authorization') auth: string | undefined,
-    @Res({ passthrough: true }) response: Response,
-  ) {
-    requireAdmin(auth);
+  async register(@Res({ passthrough: true }) response: Response) {
     const { wallet, created } = await this.service.register();
     response.status(created ? 201 : 200);
     return wallet;
