@@ -1,3 +1,6 @@
+import { Access } from './auth/access.js';
+import { AuthHandler } from './auth/auth-handler.js';
+import { CognitoClient } from './clients/cognito-client.js';
 import { Module } from '@nestjs/common';
 import { createObserveModule } from '@nestjs/observe';
 import { AppController } from './handlers/app/get-handler.js';
@@ -22,8 +25,15 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
       serviceId: 'wallet-server',
     }),
   ],
-  controllers: [AppController, CreateWalletHandler, GetWalletHandler],
+  controllers: [
+    AuthHandler,
+    AppController,
+    CreateWalletHandler,
+    GetWalletHandler,
+  ],
   providers: [
+    Access,
+    CognitoClient,
     AppService,
     CreateWallet,
     GetWallet,
