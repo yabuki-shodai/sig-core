@@ -8,9 +8,10 @@ coverage/
 *.sqlite-*
 *.tsbuildinfo
 
-/infra/signer-server/**/.terraform/
-/infra/signer-server/**/*.tfstate*
-/infra/signer-server/**/*.tfplan
+/infra/**/.terraform/
+/infra/**/*.tfstate*
+/infra/**/*.tfplan
+/infra/wallet-server/**/terraform.tfvars
 
 .env
 .env.*
