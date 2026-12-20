@@ -1,3 +1,5 @@
+import "@fontsource-variable/inter";
+import "@fontsource-variable/noto-sans-jp";
 import "./globals.css";
 
 export const metadata = { title: "ウォレット管理 | SigCore", robots: { index: false } };
