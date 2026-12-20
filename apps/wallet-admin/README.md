@@ -1,24 +1,30 @@
 # SigCore ウォレット管理画面
 
-Bitcoin testnet の固定ペア A・B を登録し、最初の受取アドレスを確認するローカル開発用の画面です。外部には公開しないでください。
+Bitcoin testnet のローカル開発用です。外部には公開しないでください。
 
-1. [ウォレットの起動手順](../../docs/architecture/bitcoin-2-of-2.md) に従い、wallet-server をポート 3000 で起動します。
-2. このディレクトリに `.env.local` を作成します。トークンは wallet-server と同じ値を使い、画面用には別のランダムな英数字のパスワードを用意します。
+## ネットワーク設定
 
-   ```dotenv
-   WALLET_SERVER_URL=http://127.0.0.1:3000
-   WALLET_READ_TOKEN=
-   WALLET_ADMIN_TOKEN=
-   WALLET_UI_PASSWORD=
-   ```
+`apps/wallet-admin/.env` の `BITCOIN_NETWORK` に `testnet`（既定）または `mainnet` を指定し、管理画面を再起動してください。再ビルドは不要です。ほかの値は設定エラーになります。
 
-3. リポジトリのルートで次のコマンドを実行します。
+この設定は管理画面のネットワーク表示とウォレット応答の照合に使用します。接続先は `WALLET_SERVER_URL` で指定します。応答のネットワークまたは受取アドレスの形式が設定に合わない場合は、アドレスと QR コードを表示しません。
+
+同梱の wallet-server は Testnet 専用です。`mainnet` は対応する外部サーバーに登録済みのウォレットの表示に限ります。管理画面の設定を変更しても、既存の鍵やウォレットは変換されません。
+
+## 起動手順
+
+1. [Cognito の設定](../wallet-server/COGNITO.md)と[ウォレットの起動手順](../../docs/architecture/bitcoin-2-of-2.md)に従い、wallet-server を起動します。
+2. このディレクトリに `.env` がない場合のみ、`.env.example` を `.env` にコピーします。`WALLET_SERVER_URL` に wallet-server の URL を設定します。ローカルでは `http://127.0.0.1:3000` を使用します。`WALLET_SERVER_API_KEY` は wallet-server と同じ値にします。
+3. リポジトリのルートで実行します。
 
    ```sh
    pnpm install --filter wallet-admin --frozen-lockfile
    pnpm --filter wallet-admin dev --hostname 127.0.0.1 --port 3001
    ```
 
-4. [管理画面](http://127.0.0.1:3001) を開き、Basic 認証でユーザー名 `admin` と画面用パスワードを入力します。ログインした利用者は登録と閲覧の両方ができます。
+4. [ログイン画面](http://127.0.0.1:3001/login) で Cognito のユーザー名とパスワードを入力します。初回は `/new-password` で仮パスワードを変更し、`/mfa` で認証アプリに QR コードを登録して6桁のコードを入力します。認証が完了すると `/wallets` に移動します。
 
-登録時は管理用トークンで `POST /wallets`、再読み込み時は閲覧用トークンで `GET /wallets` を呼び出します。QR コードはブラウザ内で生成します。登録後は同じアドレスが表示されます。入金や残高の照会には対応していません。
+閲覧者はウォレットの確認と受取アドレスのコピーができます。管理者は未登録の場合にウォレットを登録できます。固定ペア用の最初のアドレスだけを表示します。入金や残高の照会には対応していません。
+
+認証後はアクセストークンだけを HttpOnly・SameSite=Strict の Cookie に保存します。本番ビルドでは Secure Cookie を使用するため HTTPS が必要です。Cookie は JWT の有効期限に失効し、操作や再読み込みで延長されません。期限が切れたらパスワードと認証アプリのコードで再ログインしてください。
+
+ログアウト時は Cookie を削除し、Cognito に同じユーザーの全端末のサインアウトを要求します。通信障害などで失効要求が失敗した場合、発行済みのトークンは期限まで有効な可能性があります。[移行時の失効手順](../wallet-server/COGNITO.md#移行時の失効手順)も参照してください。
