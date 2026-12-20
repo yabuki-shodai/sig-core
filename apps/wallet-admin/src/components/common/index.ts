@@ -1,6 +1,7 @@
 export { RegistrationBadge } from "./badge/registration-badge";
 export { StatusBadge } from "./badge/status-badge";
 export { ReloadButton } from "./button/reload-button";
+export { AuthForm } from "./form/auth-form";
 export { PasswordField } from "./form/password-field";
 export { PageHeader } from "./layout/page-header";
 export { DetailPanel } from "./panel/detail-panel";
