@@ -2,7 +2,7 @@
 
 **決定事項**　送金には Signer A と Signer B の両方の署名を必要とする。第三の鍵や片方だけで送金できる経路は設けない。
 
-**初期実装**　Bitcoin testnet で、固定の Signer ペアから 1 つのウォレットを登録し、最初の受取アドレスを再現する。DB は Node.js 標準の SQLite を使用する。管理画面・承認・送金・復旧は今後の作業。
+**初期実装**　Bitcoin testnet で、固定の Signer ペアから 1 つのウォレットを登録し、最初の受取アドレスを再現する。DB は Node.js 標準の SQLite を使用する。[管理画面](../../apps/wallet-admin/README.md)で登録と受取アドレスの確認ができる。承認・送金・復旧は今後の作業。
 
 ## ローカルでの起動
 
@@ -19,9 +19,9 @@ pnpm --filter wallet-server build
 実際の登録には [dev デプロイ手順](../infra/deploy.md) に沿って更新した独立した testnet Signer が 2 台必要。各 Signer の Terraform 出力 `wallet_key_info_invoke_arn` に対する `execute-api:Invoke` のみを呼び出し元に許可する。
 
 1. [設定例](../../apps/wallet-server/.env.example) を同じディレクトリの `.env` にコピーする。各 URL に Terraform の `invoke_url`、ID に初期化時のウォレット ID を設定する。`SIGNER_A_TPUB` と `SIGNER_B_TPUB` には各 Signer の管理者が初期化時に確認した `account_extended_public_key` を設定する。マスター拡張公開鍵とは異なる。AWS の認証情報は SDK の標準プロバイダーから取得する。
-2. 管理用と閲覧用に異なる十分長いランダムなトークンを設定する。未設定のトークンは使用できない。DB パスは起動時の作業ディレクトリ基準。機密情報を含むためファイルへのアクセスを制限する。
-3. `cd apps/wallet-server` の後、`node --env-file=.env dist/main.js` で起動。開発用の固定トークン認証なので外部に公開しない。
-4. `Authorization: Bearer <管理用トークン>` を付けて `POST /wallets` を呼ぶ。応答の ID を使い、管理用または閲覧用のトークンで `GET /wallets/{id}` を呼ぶ。DB に保存した最初のアドレスを返す。追加アドレスの発行は行わない。
+2. [Cognito の設定](../../apps/wallet-server/COGNITO.md) に従い、ユーザープール、アプリクライアントとサーバー間の共有キー `WALLET_SERVER_API_KEY` を設定する。DB パスは起動時の作業ディレクトリ基準。機密情報を含むためファイルへのアクセスを制限する。
+3. `cd apps/wallet-server` の後、`node --env-file=.env dist/main.js` で起動。ローカル開発用のため外部に公開しない。
+4. wallet-admin はすべてのリクエストに `X-API-Key` を付ける。さらに `Authorization: Bearer <wallet-admin グループのアクセストークン>` を付けて `POST /wallets` を呼ぶ。応答の ID を使い、管理者または閲覧者のアクセストークンで `GET /wallets/{id}` を呼ぶ。DB に保存した最初のアドレスを返す。追加アドレスの発行は行わない。
 
 ## 責務
 
@@ -70,6 +70,8 @@ Signer ごとに実行権限、KMS 鍵、DynamoDB テーブルを分離する。
 | Signer の設定不足、タイムアウトや障害 | 503 | 部分保存しない |
 
 `GET /wallets/{id}` は保存済みの ID と公開鍵を設定値と照合し、最初の受取アドレスを再計算する。鍵やアドレスに不整合があれば 409 を返し、アドレスを表示しない。未登録なら 404。取得時に Signer への通信は行わない。
+
+`GET /wallets` は管理者または閲覧者のアクセストークンで固定ペアを検索する。未登録なら空配列、登録済みなら ID 指定と同じ照合を行って 1 件の配列を返す。不整合時は 409 を返す。
 
 ## データモデル
 

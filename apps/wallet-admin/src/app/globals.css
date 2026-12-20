@@ -1,26 +1,51 @@
-@import "tailwindcss";
+@import "tailwindcss" source("../");
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
+@theme {
+  --font-sans: "Inter Variable", "Noto Sans JP Variable", sans-serif;
+  --color-surface: #f8fafc;
+  --color-primary: #2563eb;
+  --color-primary-hover: #1d4ed8;
+  --color-ink: #0f172a;
+  --color-muted: #64748b;
+  --color-line: #e2e8f0;
+  --color-success: #16a34a;
+  --color-warning: #d97706;
+  --color-danger: #dc2626;
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+@layer base {
+  body {
+    @apply bg-surface text-sm leading-6 text-ink;
+  }
+  h1 {
+    @apply text-2xl font-semibold;
+  }
+  h2 {
+    @apply flex items-center gap-2 text-base font-semibold;
+  }
+  h2 svg {
+    @apply size-5 text-muted;
+  }
+  button {
+    @apply inline-flex cursor-pointer items-center justify-center gap-2 rounded-md font-medium disabled:cursor-wait disabled:opacity-60;
+  }
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-primary;
   }
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+@layer components {
+  .panel {
+    @apply min-w-0 rounded-lg border border-line bg-white p-6;
+  }
+  .primary,
+  .secondary {
+    @apply h-9 px-3;
+  }
+  .primary {
+    @apply bg-primary text-white hover:bg-primary-hover;
+  }
+  .secondary {
+    @apply border border-line bg-white hover:bg-surface;
+  }
 }

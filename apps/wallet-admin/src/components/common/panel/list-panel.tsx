@@ -1,0 +1,38 @@
+"use client";
+
+import { DataTable } from "@/components/common/table/data-table";
+import { EmptyState } from "@/components/common/state/empty-state";
+
+type Row = { id: string; [key: string]: string | number };
+type Column = { key: string; label: string; align?: "left" | "center" | "right"; mono?: boolean };
+
+export function ListPanel({
+  title,
+  columns,
+  rows,
+  emptyState = <EmptyState />,
+}: {
+  title: string;
+  columns: Column[];
+  rows: Row[] | null;
+  emptyState?: React.ReactNode;
+}) {
+  return (
+    <section className="min-w-0">
+      <h2 className="mb-4">{title}</h2>
+      <DataTable<Row>
+        label={title}
+        rows={rows ?? []}
+        className={rows?.length ? undefined : "[&_tbody]:hidden"}
+        columns={columns.map(({ key, label, align, mono }) => ({
+          key,
+          label,
+          align,
+          value: (row) => row[key],
+          render: mono ? (row) => <code>{row[key]}</code> : undefined,
+        }))}
+      />
+      {rows?.length === 0 && emptyState}
+    </section>
+  );
+}

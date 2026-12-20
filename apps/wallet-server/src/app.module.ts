@@ -1,10 +1,19 @@
+import { ApiKeyGuard } from './auth/api-key.guard.js';
+import { APP_GUARD } from '@nestjs/core';
+import { AuthGuard } from './auth/auth.guard.js';
+import { Access } from './auth/access.js';
+import { AuthHandler } from './auth/auth-handler.js';
+import { CognitoClient } from './clients/cognito-client.js';
 import { Module } from '@nestjs/common';
 import { createObserveModule } from '@nestjs/observe';
-import { AppController } from './app.controller.js';
-import { AppService } from './app.service.js';
-import { WalletController } from './wallet.controller.js';
-import { WalletStore } from './wallet-store.js';
-import { SignerClient } from './signer-client.js';
+import { AppController } from './handlers/app/get-handler.js';
+import { AppService } from './services/get-hello.js';
+import { CreateWalletHandler } from './handlers/wallet/create-handler.js';
+import { GetWalletHandler } from './handlers/wallet/get-handler.js';
+import { CreateWallet } from './services/create-wallet.js';
+import { GetWallet } from './services/get-wallet.js';
+import { WalletRepository } from './repositories/wallet-repository.js';
+import { SignerClient } from './clients/signer-client.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
@@ -19,7 +28,22 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
       serviceId: 'wallet-server',
     }),
   ],
-  controllers: [AppController, WalletController],
-  providers: [AppService, WalletStore, SignerClient],
+  controllers: [
+    AuthHandler,
+    AppController,
+    CreateWalletHandler,
+    GetWalletHandler,
+  ],
+  providers: [
+    { provide: APP_GUARD, useClass: ApiKeyGuard },
+    { provide: APP_GUARD, useClass: AuthGuard },
+    Access,
+    CognitoClient,
+    AppService,
+    CreateWallet,
+    GetWallet,
+    WalletRepository,
+    SignerClient,
+  ],
 })
 export class AppModule {}

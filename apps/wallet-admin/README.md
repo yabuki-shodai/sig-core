@@ -1,36 +1,30 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# SigCore ウォレット管理画面
 
-## Getting Started
+Bitcoin testnet のローカル開発用です。外部には公開しないでください。
 
-First, run the development server:
+## ネットワーク設定
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
+`apps/wallet-admin/.env` の `BITCOIN_NETWORK` に `testnet`（既定）または `mainnet` を指定し、管理画面を再起動してください。再ビルドは不要です。ほかの値は設定エラーになります。
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+この設定は管理画面のネットワーク表示とウォレット応答の照合に使用します。接続先は `WALLET_SERVER_URL` で指定します。応答のネットワークまたは受取アドレスの形式が設定に合わない場合は、アドレスと QR コードを表示しません。
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+同梱の wallet-server は Testnet 専用です。`mainnet` は対応する外部サーバーに登録済みのウォレットの表示に限ります。管理画面の設定を変更しても、既存の鍵やウォレットは変換されません。
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## 起動手順
 
-## Learn More
+1. [Cognito の設定](../wallet-server/COGNITO.md)と[ウォレットの起動手順](../../docs/architecture/bitcoin-2-of-2.md)に従い、wallet-server を起動します。
+2. このディレクトリに `.env` がない場合のみ、`.env.example` を `.env` にコピーします。`WALLET_SERVER_URL` に wallet-server の URL を設定します。ローカルでは `http://127.0.0.1:3000` を使用します。`WALLET_SERVER_API_KEY` は wallet-server と同じ値にします。
+3. リポジトリのルートで実行します。
 
-To learn more about Next.js, take a look at the following resources:
+   ```sh
+   pnpm install --filter wallet-admin --frozen-lockfile
+   pnpm --filter wallet-admin dev --hostname 127.0.0.1 --port 3001
+   ```
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+4. [ログイン画面](http://127.0.0.1:3001/login) で Cognito のユーザー名とパスワードを入力します。初回は `/new-password` で仮パスワードを変更し、`/mfa` で認証アプリに QR コードを登録して6桁のコードを入力します。認証が完了すると `/wallets` に移動します。
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+閲覧者はウォレットの確認と受取アドレスのコピーができます。管理者は未登録の場合にウォレットを登録できます。固定ペア用の最初のアドレスだけを表示します。入金や残高の照会には対応していません。
 
-## Deploy on Vercel
+認証後はアクセストークンだけを HttpOnly・SameSite=Strict の Cookie に保存します。本番ビルドでは Secure Cookie を使用するため HTTPS が必要です。Cookie は JWT の有効期限に失効し、操作や再読み込みで延長されません。期限が切れたらパスワードと認証アプリのコードで再ログインしてください。
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+ログアウト時は Cookie を削除し、Cognito に同じユーザーの全端末のサインアウトを要求します。通信障害などで失効要求が失敗した場合、発行済みのトークンは期限まで有効な可能性があります。[移行時の失効手順](../wallet-server/COGNITO.md#移行時の失効手順)も参照してください。
