@@ -13,6 +13,7 @@ import { GetWalletHandler } from './handlers/wallet/get-handler.ts';
 import { CreateWallet } from './services/create-wallet.ts';
 import { GetWallet } from './services/get-wallet.ts';
 import { WalletRepository } from './repositories/wallet-repository.ts';
+import { EsploraClient } from './clients/esplora-client.ts';
 import { SignerClient } from './clients/signer-client.ts';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
@@ -44,6 +45,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     GetWallet,
     WalletRepository,
     SignerClient,
+    EsploraClient,
   ],
 })
 export class AppModule {}

@@ -71,7 +71,10 @@ Signer ごとに実行権限、KMS 鍵、DynamoDB テーブルを分離する。
 
 `GET /wallets/{id}` は保存済みの ID と公開鍵を設定値と照合し、最初の受取アドレスを再計算する。鍵やアドレスに不整合があれば 409 を返し、アドレスを表示しない。未登録なら 404。取得時に Signer への通信は行わない。
 
-`GET /wallets/{id}/activity` は管理者と閲覧者が利用できる。同じ照合を通った受取アドレスだけを [設定済みの Esplora](../../apps/wallet-admin/README.md) に問い合わせる。金額の単位は satoshi。`confirmed_sats` は承認済み残高、`pending_sats` は未承認の純増減、`total_sats` は両者の合計。UTXO 一覧と合計が一致しない場合や照会障害時は 503 を返す。初回の履歴は未承認分と最新の承認済み最大25件。`next` があれば `?after={next}` で古い承認済み取引を取得できる。
+`GET /wallets/{id}/balance` と `GET /wallets/{id}/transactions` は管理者と閲覧者が利用できる。同じ照合を通った受取アドレスだけを [設定済みの Esplora](../../apps/wallet-admin/README.md) に問い合わせる。金額の単位は satoshi。
+
+- `/balance` では、`confirmed_sats` は承認済み残高、`pending_sats` は未承認の純増減、`total_sats` は両者の合計。UTXO 一覧と合計が一致しない場合や照会障害時は 503 を返す。
+- `/transactions` の初回の履歴は未承認分と最新の承認済み最大25件。`next` があれば `?after={next}` で古い承認済み取引を取得できる。
 
 `GET /wallets` は管理者または閲覧者のアクセストークンで固定ペアを検索する。未登録なら空配列、登録済みなら ID 指定と同じ照合を行って 1 件の配列を返す。不整合時は 409 を返す。
 

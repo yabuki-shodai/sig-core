@@ -25,13 +25,13 @@ export class WalletClient {
   }
 
   async getBalance(token: string, wallet: Wallet) {
-    const data = await this.read(token, wallet, "activity");
+    const data = await this.read(token, wallet, "balance");
     return data && parseWalletBalance(data);
   }
 
   async getTransactions(token: string, wallet: Wallet, after?: string) {
     if (after !== undefined && !isTransactionId(after)) return null;
-    const path = after ? "activity?after=" + after : "activity";
+    const path = after ? "transactions?after=" + after : "transactions";
     const data = await this.read(token, wallet, path);
     return data && parseWalletTransactions(data);
   }
