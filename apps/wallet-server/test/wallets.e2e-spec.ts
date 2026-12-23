@@ -1,4 +1,4 @@
-import { CognitoClient } from '../src/clients/cognito-client.js';
+import { CognitoClient } from '../src/clients/cognito-client.ts';
 import { CognitoJwtVerifier } from 'aws-jwt-verify';
 import type { INestApplication } from '@nestjs/common';
 import { DatabaseSync } from 'node:sqlite';
@@ -9,8 +9,8 @@ import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { multisigAddress } from 'bitcoin';
-import { deriveWalletKeys } from '../../signer-server/src/blockchain/bitcoin/keys.js';
-import { AppModule } from '../src/app.module.js';
+import { deriveWalletKeys } from '../../signer-server/src/blockchain/bitcoin/keys.ts';
+import { AppModule } from '../src/app.module.ts';
 
 function fixture(n: number) {
   return deriveWalletKeys(Buffer.alloc(32, n), 'testnet');
@@ -100,43 +100,40 @@ describe('Bitcoin wallet registration', () => {
     vi.unstubAllEnvs();
   });
 
-  it('restricts activity to wallet roles and queries the verified address', async () => {
-    const { body: wallet } = await post().expect(201);
-    const activity = (role: string) =>
-      request(app.getHttpServer())
-        .get('/wallets/' + wallet.id + '/activity')
-        .set('X-API-Key', 'test-api-key')
-        .set('Authorization', 'Bearer ' + role);
-    await activity('other').expect(403);
-    vi.stubEnv('TESTNET_ESPLORA_URL', 'https://explorer.invalid');
-    const empty = { funded_txo_sum: 0, spent_txo_sum: 0, tx_count: 0 };
-    const responses: Record<string, unknown> = {
-      '/blocks/tip/height': 100,
-      ['/address/' + expected]: {
-        address: expected,
-        chain_stats: empty,
-        mempool_stats: empty,
-      },
-      ['/address/' + expected + '/utxo']: [],
-      ['/address/' + expected + '/txs']: [],
-    };
-    vi.stubGlobal('fetch', async (url: string) =>
-      url.endsWith('/block-height/0')
-        ? new Response(
-            '000000000933ea01ad0ee984209779baaec3ced90fa3f408719526f8d77f4943',
-          )
-        : Response.json(responses[new URL(url).pathname]),
-    );
-    const result = await activity('reader')
-      .expect(200)
-      .expect('Cache-Control', 'no-store');
-    expect(result.body).toMatchObject({
-      address: expected,
-      total_sats: 0,
-      utxos: [],
-      transactions: [],
-    });
-  });
+  it.each(['balance', 'transactions'])(
+    'restricts %s to wallet roles and queries the verified address',
+    async (resource) => {
+      const { body: wallet } = await post().expect(201);
+      const query = (role: string) =>
+        request(app.getHttpServer())
+          .get('/wallets/' + wallet.id + '/' + resource)
+          .set('X-API-Key', 'test-api-key')
+          .set('Authorization', 'Bearer ' + role);
+      await query('other').expect(403);
+      vi.stubEnv('TESTNET_ESPLORA_URL', 'https://explorer.invalid');
+      const empty = { funded_txo_sum: 0, spent_txo_sum: 0, tx_count: 0 };
+      const responses: Record<string, unknown> = {
+        '/blocks/tip/height': 100,
+        ['/address/' + expected]: {
+          address: expected,
+          chain_stats: empty,
+          mempool_stats: empty,
+        },
+        ['/address/' + expected + '/utxo']: [],
+        ['/address/' + expected + '/txs']: [],
+      };
+      vi.stubGlobal('fetch', async (url: string) =>
+        Response.json(responses[new URL(url).pathname]),
+      );
+      const result = await query('reader')
+        .expect(200)
+        .expect('Cache-Control', 'no-store');
+      expect(result.body.address).toBe(expected);
+      if (resource === 'balance')
+        expect(result.body).toMatchObject({ total_sats: 0, utxos: [] });
+      else expect(result.body).toMatchObject({ transactions: [], next: null });
+    },
+  );
 
   it('registers and reads a mainnet wallet and queries only the mainnet explorer', async () => {
     vi.stubEnv('BITCOIN_NETWORK', 'mainnet');
@@ -201,10 +198,6 @@ describe('Bitcoin wallet registration', () => {
     };
     vi.stubGlobal('fetch', async (url: string) => {
       const base = 'https://main.invalid/api';
-      if (url === base + '/block-height/0')
-        return new Response(
-          '000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f',
-        );
       if (!url.startsWith(base)) throw new Error('Wrong explorer');
       return Response.json(data[url.slice(base.length)]);
     });
@@ -214,16 +207,23 @@ describe('Bitcoin wallet registration', () => {
         .set('X-API-Key', 'test-api-key')
         .set('Authorization', 'Bearer reader');
     await read('/wallets').expect(200, [wallet]);
-    const result = await read('/wallets/' + wallet.id + '/activity').expect(
+    const balance = await read('/wallets/' + wallet.id + '/balance').expect(
       200,
     );
-    expect(result.body).toMatchObject({
+    expect(balance.body).toMatchObject({
       network: 'mainnet',
       address,
       total_sats: 123,
       pending_sats: 123,
-      transactions: [{ change_sats: 123 }],
       utxos: [{ value_sats: 123 }],
+    });
+    const history = await read(
+      '/wallets/' + wallet.id + '/transactions',
+    ).expect(200);
+    expect(history.body).toMatchObject({
+      network: 'mainnet',
+      address,
+      transactions: [{ change_sats: 123 }],
     });
   });
 

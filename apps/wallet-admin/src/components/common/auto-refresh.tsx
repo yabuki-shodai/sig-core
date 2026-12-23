@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
 
-export default function RefreshActivity() {
+export default function AutoRefresh() {
   const router = useRouter();
   useEffect(() => {
     function refresh() {

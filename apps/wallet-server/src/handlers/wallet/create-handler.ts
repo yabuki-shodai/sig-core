@@ -6,10 +6,10 @@ import {
   Post,
   Res,
 } from '@nestjs/common';
-import { bitcoinNetwork } from '../../configs/bitcoin.js';
+import { bitcoinNetwork } from '../../configs/bitcoin.ts';
 import type { Response } from 'express';
-import { CreateWallet } from '../../services/create-wallet.js';
-import { Roles } from '../../auth/auth.guard.js';
+import { CreateWallet } from '../../services/create-wallet.ts';
+import { Roles } from '../../auth/auth.guard.ts';
 
 @Roles('wallet-admin')
 @Controller('wallets')

@@ -1,8 +1,11 @@
+import Link from "next/link";
+import TransactionList from "@/components/transactions/transaction-list";
 import { Suspense } from "react";
 import { walletClient } from "@/clients/wallet-client";
 import { EmptyState, ErrorState } from "@/components/common";
 import AuthenticatedPage from "@/components/common/layout/authenticated-page";
-import WalletActivity from "@/components/wallets/activity";
+import WalletDataSection from "@/components/wallets/wallet-data-section";
+import type { Wallet } from "@/dto/wallet-response";
 import { requireAccessToken } from "@/cookies";
 import { handleWalletError } from "@/errors/wallet-error";
 
@@ -24,14 +27,35 @@ export default async function Page({
         <EmptyState title="ウォレット未登録" />
       ) : (
         <Suspense fallback={<p>取引を照会中…</p>}>
-          <WalletActivity
+          <TransactionSection
             token={token}
             wallet={wallet}
-            history
             after={Array.isArray(after) ? "" : after}
           />
         </Suspense>
       )}
     </AuthenticatedPage>
+  );
+}
+
+async function TransactionSection({
+  token,
+  wallet,
+  after,
+}: {
+  token: string;
+  wallet: Wallet;
+  after?: string;
+}) {
+  const data = await walletClient.getTransactions(token, wallet, after);
+  return (
+    <WalletDataSection checkedAt={data?.checked_at} autoRefresh={!after}>
+      {after && (
+        <Link href="/transactions" className="underline">
+          最新の履歴に戻る
+        </Link>
+      )}
+      {data && <TransactionList transactions={data.transactions} next={data.next} />}
+    </WalletDataSection>
   );
 }

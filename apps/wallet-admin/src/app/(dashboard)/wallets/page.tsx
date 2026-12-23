@@ -1,5 +1,8 @@
+import WalletBalance from "@/components/wallets/wallet-balance";
+import UtxoList from "@/components/wallets/utxo-list";
 import { Suspense } from "react";
-import WalletActivity from "@/components/wallets/activity";
+import WalletDataSection from "@/components/wallets/wallet-data-section";
+import type { Wallet } from "@/dto/wallet-response";
 import { authClient } from "@/clients/auth-client";
 import { walletClient } from "@/clients/wallet-client";
 import WalletDetails from "@/components/wallets/wallet-details";
@@ -26,9 +29,23 @@ export default async function WalletsPage() {
       <WalletDetails key={initial.wallet?.id} initial={initial} network={network} />
       {initial.wallet && (
         <Suspense fallback={<p>残高を照会中…</p>}>
-          <WalletActivity token={token} wallet={initial.wallet} />
+          <BalanceSection token={token} wallet={initial.wallet} />
         </Suspense>
       )}
     </>
+  );
+}
+
+async function BalanceSection({ token, wallet }: { token: string; wallet: Wallet }) {
+  const data = await walletClient.getBalance(token, wallet);
+  return (
+    <WalletDataSection checkedAt={data?.checked_at}>
+      {data && (
+        <>
+          <WalletBalance balance={data} />
+          <UtxoList utxos={data.utxos} />
+        </>
+      )}
+    </WalletDataSection>
   );
 }

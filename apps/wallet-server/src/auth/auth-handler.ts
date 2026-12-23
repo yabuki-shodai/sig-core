@@ -9,8 +9,8 @@ import {
   Inject,
   Post,
 } from '@nestjs/common';
-import { CognitoClient } from '../clients/cognito-client.js';
-import { CurrentUser, SkipJwt, type Principal } from './auth.guard.js';
+import { CognitoClient } from '../clients/cognito-client.ts';
+import { CurrentUser, SkipJwt, type Principal } from './auth.guard.ts';
 
 function field(value: unknown) {
   if (typeof value !== 'string' || !value || value.length > 8192)

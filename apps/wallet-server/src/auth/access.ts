@@ -11,7 +11,7 @@ import {
   JwkValidationError,
 } from 'aws-jwt-verify/error';
 
-import { cognito } from '../configs/cognito.js';
+import { cognito } from '../configs/cognito.ts';
 
 @Injectable()
 export class Access {
