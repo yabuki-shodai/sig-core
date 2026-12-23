@@ -98,6 +98,40 @@ describe('testnet wallet registration', () => {
     vi.unstubAllEnvs();
   });
 
+  it('restricts activity to wallet roles and queries the verified address', async () => {
+    const { body: wallet } = await post().expect(201);
+    const activity = (role: string) =>
+      request(app.getHttpServer())
+        .get('/wallets/' + wallet.id + '/activity')
+        .set('X-API-Key', 'test-api-key')
+        .set('Authorization', 'Bearer ' + role);
+    await activity('other').expect(403);
+    vi.stubEnv('TESTNET_ESPLORA_URL', 'https://explorer.invalid');
+    const empty = { funded_txo_sum: 0, spent_txo_sum: 0, tx_count: 0 };
+    const responses: Record<string, unknown> = {
+      '/blocks/tip/height': 100,
+      ['/address/' + expected]: {
+        address: expected,
+        chain_stats: empty,
+        mempool_stats: empty,
+      },
+      ['/address/' + expected + '/utxo']: [],
+      ['/address/' + expected + '/txs']: [],
+    };
+    vi.stubGlobal('fetch', async (url: string) =>
+      Response.json(responses[new URL(url).pathname]),
+    );
+    const result = await activity('reader')
+      .expect(200)
+      .expect('Cache-Control', 'no-store');
+    expect(result.body).toMatchObject({
+      address: expected,
+      total_sats: 0,
+      utxos: [],
+      transactions: [],
+    });
+  });
+
   it('matches the fixed address in either order and separates change', () => {
     expect(testnetAddress(b, a, 0, 0)).toBe(expected);
     expect(testnetAddress(a, b, 1, 0)).not.toBe(expected);

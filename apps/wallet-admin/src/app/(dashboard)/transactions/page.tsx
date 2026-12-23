@@ -1,40 +1,40 @@
-import { ArrowLeftRight } from "lucide-react";
-import { EmptyState, ListPanel } from "@/components/common";
+import { Suspense } from "react";
+import { walletClient } from "@/clients/wallet-client";
+import { EmptyState, ErrorState } from "@/components/common";
 import AuthenticatedPage from "@/components/common/layout/authenticated-page";
+import WalletActivity from "@/components/wallets/activity";
+import { config } from "@/configs/config";
+import { requireAccessToken } from "@/cookies";
+import { handleWalletError } from "@/errors/wallet-error";
 
 export const metadata = { title: "トランザクション | SigCore" };
 
-export default function Page() {
+export default async function Page({
+  searchParams,
+}: {
+  searchParams: Promise<{ after?: string | string[] }>;
+}) {
+  const token = await requireAccessToken();
+  const { wallet, error } = await walletClient.get(token).catch((e) => handleWalletError(e, "GET"));
+  const { after } = await searchParams;
   return (
     <AuthenticatedPage title="トランザクション">
-      <ListPanel
-        rows={[
-          {
-            id: "demo-tx-0001",
-            timestamp: "2026/12/18 10:25",
-            type: "入金",
-            amount: "0.02500000",
-            confirmations: 6,
-            status: "確定",
-          },
-        ]}
-        emptyState={
-          <EmptyState
-            icon={ArrowLeftRight}
-            title="トランザクションはありません"
-            description="入出金が行われると、ここに履歴が表示されます。"
+      {error ? (
+        <ErrorState title="ウォレットを確認できません" message={error} />
+      ) : config.bitcoinNetwork !== "testnet" ? (
+        <EmptyState title="入出金履歴は Testnet 専用です" />
+      ) : !wallet ? (
+        <EmptyState title="ウォレット未登録" />
+      ) : (
+        <Suspense fallback={<p>取引を照会中…</p>}>
+          <WalletActivity
+            token={token}
+            wallet={wallet}
+            history
+            after={Array.isArray(after) ? "" : after}
           />
-        }
-        title="入出金履歴"
-        columns={[
-          { key: "timestamp", label: "日時" },
-          { key: "type", label: "種別" },
-          { key: "id", label: "トランザクションID", mono: true },
-          { key: "amount", label: "金額（BTC）", align: "right" },
-          { key: "confirmations", label: "承認数", align: "right" },
-          { key: "status", label: "状態" },
-        ]}
-      />
+        </Suspense>
+      )}
     </AuthenticatedPage>
   );
 }

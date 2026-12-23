@@ -18,6 +18,9 @@ export async function registerWallet() {
   const result = await walletClient
     .register(token)
     .catch((error) => handleWalletError(error, "POST"));
-  if (result.wallet) revalidatePath("/signers");
+  if (result.wallet) {
+    revalidatePath("/signers");
+    revalidatePath("/wallets");
+  }
   return result;
 }
