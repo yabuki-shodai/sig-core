@@ -9,8 +9,8 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import type { Request } from 'express';
-import { CognitoClient } from '../clients/cognito-client.js';
-import { Access } from './access.js';
+import { CognitoClient } from '../clients/cognito-client.ts';
+import { Access } from './access.ts';
 
 export type Principal = Awaited<ReturnType<Access['verify']>>;
 type AuthRequest = Request & { user: Principal };

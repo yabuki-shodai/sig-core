@@ -1,4 +1,4 @@
-import { CognitoClient } from '../src/clients/cognito-client.js';
+import { CognitoClient } from '../src/clients/cognito-client.ts';
 import { CognitoJwtVerifier } from 'aws-jwt-verify';
 import type { INestApplication } from '@nestjs/common';
 import { DatabaseSync } from 'node:sqlite';
@@ -9,8 +9,8 @@ import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { multisigAddress } from 'bitcoin';
-import { deriveWalletKeys } from '../../signer-server/src/blockchain/bitcoin/keys.js';
-import { AppModule } from '../src/app.module.js';
+import { deriveWalletKeys } from '../../signer-server/src/blockchain/bitcoin/keys.ts';
+import { AppModule } from '../src/app.module.ts';
 
 function fixture(n: number) {
   return deriveWalletKeys(Buffer.alloc(32, n), 'testnet');

@@ -3,7 +3,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 
-import type { WalletResponse } from '../dto/wallet-response.js';
+import type { WalletResponse } from '../dto/wallet-response.ts';
 
 // Bitcoin Core src/kernel/chainparams.cpp. Check the chain before sending an address.
 const genesis = {

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { readActivity } from './esplora.js';
+import { readActivity } from './esplora.ts';
 
 const address = 'tb1qexample';
 const wallet = { network: 'testnet' as const, first_receive_address: address };

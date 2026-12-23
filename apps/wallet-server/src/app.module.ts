@@ -1,19 +1,19 @@
-import { ApiKeyGuard } from './auth/api-key.guard.js';
+import { ApiKeyGuard } from './auth/api-key.guard.ts';
 import { APP_GUARD } from '@nestjs/core';
-import { AuthGuard } from './auth/auth.guard.js';
-import { Access } from './auth/access.js';
-import { AuthHandler } from './auth/auth-handler.js';
-import { CognitoClient } from './clients/cognito-client.js';
+import { AuthGuard } from './auth/auth.guard.ts';
+import { Access } from './auth/access.ts';
+import { AuthHandler } from './auth/auth-handler.ts';
+import { CognitoClient } from './clients/cognito-client.ts';
 import { Module } from '@nestjs/common';
 import { createObserveModule } from '@nestjs/observe';
-import { AppController } from './handlers/app/get-handler.js';
-import { AppService } from './services/get-hello.js';
-import { CreateWalletHandler } from './handlers/wallet/create-handler.js';
-import { GetWalletHandler } from './handlers/wallet/get-handler.js';
-import { CreateWallet } from './services/create-wallet.js';
-import { GetWallet } from './services/get-wallet.js';
-import { WalletRepository } from './repositories/wallet-repository.js';
-import { SignerClient } from './clients/signer-client.js';
+import { AppController } from './handlers/app/get-handler.ts';
+import { AppService } from './services/get-hello.ts';
+import { CreateWalletHandler } from './handlers/wallet/create-handler.ts';
+import { GetWalletHandler } from './handlers/wallet/get-handler.ts';
+import { CreateWallet } from './services/create-wallet.ts';
+import { GetWallet } from './services/get-wallet.ts';
+import { WalletRepository } from './repositories/wallet-repository.ts';
+import { SignerClient } from './clients/signer-client.ts';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 

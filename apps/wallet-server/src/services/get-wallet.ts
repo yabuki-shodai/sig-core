@@ -1,6 +1,6 @@
 import { ConflictException, Inject, Injectable } from '@nestjs/common';
-import { WalletRepository } from '../repositories/wallet-repository.js';
-import { firstAddress } from './first-address.js';
+import { WalletRepository } from '../repositories/wallet-repository.ts';
+import { firstAddress } from './first-address.ts';
 
 @Injectable()
 export class GetWallet {

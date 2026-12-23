@@ -6,10 +6,10 @@ import {
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import type { WalletResponse } from '../dto/wallet-response.js';
+import type { WalletResponse } from '../dto/wallet-response.ts';
 import type { KeyInfo } from 'types';
 
-import { bitcoinNetwork } from '../configs/bitcoin.js';
+import { bitcoinNetwork } from '../configs/bitcoin.ts';
 
 const schema = (network: ReturnType<typeof bitcoinNetwork>) => `
   PRAGMA busy_timeout = 5000;

@@ -1,7 +1,7 @@
-import { readActivity } from '../../clients/esplora.js';
+import { readActivity } from '../../clients/esplora.ts';
 import { Controller, Get, Inject, Param, Query, Header } from '@nestjs/common';
-import { GetWallet } from '../../services/get-wallet.js';
-import { Roles } from '../../auth/auth.guard.js';
+import { GetWallet } from '../../services/get-wallet.ts';
+import { Roles } from '../../auth/auth.guard.ts';
 
 @Roles('wallet-reader', 'wallet-admin')
 @Controller('wallets')

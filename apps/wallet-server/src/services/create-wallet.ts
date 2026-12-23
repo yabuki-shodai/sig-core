@@ -1,7 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { SignerClient } from '../clients/signer-client.js';
-import { WalletRepository } from '../repositories/wallet-repository.js';
-import { firstAddress } from './first-address.js';
+import { SignerClient } from '../clients/signer-client.ts';
+import { WalletRepository } from '../repositories/wallet-repository.ts';
+import { firstAddress } from './first-address.ts';
 
 @Injectable()
 export class CreateWallet {

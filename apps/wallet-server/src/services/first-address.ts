@@ -1,6 +1,6 @@
 import { ConflictException, ServiceUnavailableException } from '@nestjs/common';
 import { multisigAddress } from 'bitcoin';
-import { bitcoinNetwork } from '../configs/bitcoin.js';
+import { bitcoinNetwork } from '../configs/bitcoin.ts';
 import type { KeyInfo } from 'types';
 
 function verifySigner(slot: 'A' | 'B', key: KeyInfo) {

@@ -18,8 +18,8 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { createHmac } from 'node:crypto';
-import { cognito } from '../configs/cognito.js';
-import { Access } from '../auth/access.js';
+import { cognito } from '../configs/cognito.ts';
+import { Access } from '../auth/access.ts';
 
 @Injectable()
 export class CognitoClient {
