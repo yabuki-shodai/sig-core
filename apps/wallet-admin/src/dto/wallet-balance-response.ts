@@ -1,5 +1,10 @@
 type Entry = { txid: string; confirmations: number };
-export type Utxo = Entry & { vout: number; value_sats: number };
+export type Utxo = Entry & {
+  chain: 0 | 1;
+  address_index: number;
+  vout: number;
+  value_sats: number;
+};
 export type Transaction = Entry & { block_time: number | null; change_sats: number };
 
 type Snapshot = {
@@ -33,7 +38,13 @@ function validEntry(entry: Entry) {
 }
 
 function validUtxo(output: Utxo) {
-  return validEntry(output) && nonNegative(output.vout) && nonNegative(output.value_sats);
+  return (
+    validEntry(output) &&
+    (output.chain === 0 || output.chain === 1) &&
+    nonNegative(output.address_index) &&
+    nonNegative(output.vout) &&
+    nonNegative(output.value_sats)
+  );
 }
 
 function validTransaction(tx: Transaction) {
