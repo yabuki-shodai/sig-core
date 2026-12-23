@@ -12,6 +12,7 @@ import {
   KeyRound,
   Menu,
   ScrollText,
+  Send,
   ShieldCheck,
   Users,
   Wallet,
@@ -22,6 +23,7 @@ const groups = [
     title: "資産管理",
     items: [
       { href: "/wallets", label: "ウォレット", icon: Wallet },
+      { href: "/transfer-requests", label: "送金申請", icon: Send },
       { href: "/transactions", label: "トランザクション", icon: ArrowLeftRight },
     ],
   },
