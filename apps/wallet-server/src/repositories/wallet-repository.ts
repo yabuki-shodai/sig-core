@@ -9,11 +9,13 @@ import { DatabaseSync } from 'node:sqlite';
 import type { WalletResponse } from '../dto/wallet-response.js';
 import type { KeyInfo } from 'types';
 
-const schema = `
+import { bitcoinNetwork } from '../configs/bitcoin.js';
+
+const schema = (network: ReturnType<typeof bitcoinNetwork>) => `
   PRAGMA busy_timeout = 5000;
   PRAGMA foreign_keys = ON;
   CREATE TABLE IF NOT EXISTS wallets (
-    id TEXT PRIMARY KEY, network TEXT NOT NULL CHECK(network='testnet'),
+    id TEXT PRIMARY KEY, network TEXT NOT NULL CHECK(network='${network}'),
     signer_pair_id TEXT NOT NULL, threshold INTEGER NOT NULL CHECK(threshold=2),
     script_type TEXT NOT NULL CHECK(script_type='p2wsh'),
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE(network, signer_pair_id)
@@ -38,10 +40,13 @@ export class WalletRepository implements OnModuleDestroy {
 
   private get db() {
     if (!this.database) {
-      const db = new DatabaseSync(
-        process.env.WALLET_DB_PATH || 'wallet.sqlite',
-      );
-      db.exec(schema);
+      const network = bitcoinNetwork();
+      const path =
+        network === 'mainnet'
+          ? process.env.MAINNET_WALLET_DB_PATH || 'wallet-mainnet.sqlite'
+          : process.env.WALLET_DB_PATH || 'wallet.sqlite';
+      const db = new DatabaseSync(path);
+      db.exec(schema(network));
       this.database = db;
     }
     return this.database;
@@ -58,10 +63,10 @@ export class WalletRepository implements OnModuleDestroy {
       SELECT w.id, w.network, w.threshold, 2 AS signer_count, a.address AS first_receive_address
       FROM wallets w LEFT JOIN wallet_addresses a
         ON a.wallet_id=w.id AND a.chain=0 AND a.address_index=0
-      WHERE w.id=?
+      WHERE w.id=? AND w.network=?
     `,
       )
-      .get(id);
+      .get(id, bitcoinNetwork());
     if (!wallet) throw new NotFoundException();
     return wallet as WalletResponse;
   }
@@ -84,9 +89,9 @@ export class WalletRepository implements OnModuleDestroy {
   findPair() {
     return this.db
       .prepare(
-        "SELECT id FROM wallets WHERE network='testnet' AND signer_pair_id='A+B'",
+        "SELECT id FROM wallets WHERE network=? AND signer_pair_id='A+B'",
       )
-      .get();
+      .get(bitcoinNetwork());
   }
 
   register(a: KeyInfo, b: KeyInfo, address: string) {
@@ -98,8 +103,8 @@ export class WalletRepository implements OnModuleDestroy {
       const id = existing ? String(existing.id) : randomUUID();
       if (!existing) {
         db.prepare(
-          "INSERT INTO wallets(id,network,signer_pair_id,threshold,script_type) VALUES(?,'testnet','A+B',2,'p2wsh')",
-        ).run(id);
+          "INSERT INTO wallets(id,network,signer_pair_id,threshold,script_type) VALUES(?,?,'A+B',2,'p2wsh')",
+        ).run(id, bitcoinNetwork());
         db.prepare('INSERT INTO wallet_addresses VALUES(?,0,0,?)').run(
           id,
           address,

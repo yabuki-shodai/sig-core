@@ -7,7 +7,7 @@ export class WalletClient {
   async get(token: string): Promise<Result> {
     const response = await backendClient.fetch("/wallets", {
       method: "GET",
-      headers: { Authorization: `Bearer ${token}` },
+      headers: { Authorization: `Bearer ${token}`, "X-Bitcoin-Network": config.bitcoinNetwork },
     });
     if (!response.ok) throw new WalletHttpError(response.status);
 
@@ -20,7 +20,7 @@ export class WalletClient {
   async register(token: string): Promise<Result> {
     const response = await backendClient.fetch("/wallets", {
       method: "POST",
-      headers: { Authorization: `Bearer ${token}` },
+      headers: { Authorization: `Bearer ${token}`, "X-Bitcoin-Network": config.bitcoinNetwork },
     });
     if (!response.ok) throw new WalletHttpError(response.status);
 

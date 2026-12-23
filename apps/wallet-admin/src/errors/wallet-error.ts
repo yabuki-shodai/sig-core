@@ -9,7 +9,6 @@ export class WalletHttpError extends Error {
 }
 
 export enum WalletError {
-  MainnetRegistrationUnsupported = "現在のウォレットサーバーは Mainnet での新規登録に対応していません。",
   NetworkMismatch = "ウォレットのネットワークが管理画面の設定と一致しません。",
   InvalidResponse = "ウォレット情報の形式が正しくありません。",
   ConnectionFailed = "ウォレット情報を取得できません。接続先を確認して再読み込みしてください。",
