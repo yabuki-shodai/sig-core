@@ -84,11 +84,18 @@ Signer ごとに実行権限、KMS 鍵、DynamoDB テーブルを分離する。
 
 `GET /wallets` は管理者または閲覧者のアクセストークンで固定ペアを検索する。未登録なら空配列、登録済みなら ID 指定と同じ照合を行って 1 件の配列を返す。不整合時は 409 を返す。
 
+## 送金申請
+
+- `POST /wallets/{id}/transfer-requests` は管理者用。`X-Bitcoin-Network` にウォレットと同じネットワークを指定する。本文は送金先 `destination`、送金額 `amount_sats`（satoshi）、手数料率 `fee_rate_sat_vb`（sat/vB）。金額と手数料率は正の整数とする。申請者には認証済みのユーザー名を使い、申請を保存して HTTP 201 を返す。
+- `GET /wallets/{id}/transfer-requests` は管理者と閲覧者用。対象ウォレットの申請を新しい順に返す。
+- 申請時点の状態は `pending`（申請済み）。UTXO の選択・残高確認、手数料総額の計算、お釣りアドレスの発行は送金案を作成する段階で行う。
+
 ## データモデル
 
 | テーブル | 主な列 | 制約 |
 | --- | --- | --- |
 | wallets | id, network, signer_pair_id, threshold, script_type, created_at | network と設定上の固定ペア ID で一意。threshold は 2、script_type は p2wsh |
+| transfer_requests | id, wallet_id, destination, amount_sats, fee_rate_sat_vb, requested_by, created_at, status | wallet_id は wallets を参照。申請ごとに ID を発行 |
 | wallet_signers | wallet_id, slot, signer_wallet_id, master_fingerprint, derivation_path, account_extended_public_key | wallet_id ごとに A・B 各 1 件。鍵情報は登録後に上書きしない |
 | wallet_addresses | wallet_id, chain, address_index, address | wallet_id、chain、address_index の組で一意 |
 

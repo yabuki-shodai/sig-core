@@ -165,6 +165,15 @@ describe('Bitcoin wallet registration', () => {
     const { body: wallet } = await register().expect(201);
     await register().expect(200, wallet);
     expect(wallet.network).toBe('mainnet');
+    const submit = (destination: string) =>
+      request(app.getHttpServer())
+        .post('/wallets/' + wallet.id + '/transfer-requests')
+        .set('X-API-Key', 'test-api-key')
+        .set('Authorization', 'Bearer admin')
+        .set('X-Bitcoin-Network', 'mainnet')
+        .send({ destination, amount_sats: 10000, fee_rate_sat_vb: 1 });
+    await submit(expected).expect(400);
+    await submit('1BoatSLRHtKNngkdXEeobR76b53LETtpyT').expect(201);
     const address = wallet.first_receive_address;
     expect(address).toMatch(/^bc1q[a-z0-9]{58}$/);
     await issueChange(wallet.id).expect(409);
@@ -304,6 +313,77 @@ describe('Bitcoin wallet registration', () => {
     } finally {
       db.close();
     }
+  });
+
+  it('stores transfer requests under the signed-in admin and lists newest first for readers', async () => {
+    dbDir = mkdtempSync(join(tmpdir(), 'sig-wallet-'));
+    const path = join(dbDir, 'wallet.sqlite');
+    vi.stubEnv('WALLET_DB_PATH', path);
+    const { body: wallet } = await post().expect(201);
+    const endpoint = '/wallets/' + wallet.id + '/transfer-requests';
+    const list = (token: string) =>
+      request(app.getHttpServer())
+        .get(endpoint)
+        .set('X-API-Key', 'test-api-key')
+        .set('Authorization', 'Bearer ' + token);
+    const submit = (token: string, network = 'testnet') =>
+      request(app.getHttpServer())
+        .post(endpoint)
+        .set('X-API-Key', 'test-api-key')
+        .set('Authorization', 'Bearer ' + token)
+        .set('X-Bitcoin-Network', network);
+    const input = {
+      destination: multisigAddress(a, b, 0, 1),
+      amount_sats: 123456,
+      fee_rate_sat_vb: 2,
+    };
+    await submit('reader').send(input).expect(403);
+    await submit('admin', 'mainnet').send(input).expect(409);
+    await list('other').expect(403);
+    for (const invalid of [
+      { amount_sats: 0 },
+      { amount_sats: 1.1 },
+      { amount_sats: '10' },
+      { amount_sats: 2100000000000001 },
+      { fee_rate_sat_vb: 0 },
+      { fee_rate_sat_vb: -1 },
+      { fee_rate_sat_vb: 1.5 },
+      { destination: input.destination + 'a' },
+      { destination: '1BoatSLRHtKNngkdXEeobR76b53LETtpyT' },
+    ])
+      await submit('admin')
+        .send({ ...input, ...invalid })
+        .expect(400);
+    await list('reader').expect(200, []);
+    const first = await submit('admin')
+      .send({ ...input, requested_by: 'fake', status: 'approved' })
+      .expect(201);
+    expect(first.body).toMatchObject({
+      ...input,
+      wallet_id: wallet.id,
+      requested_by: 'admin',
+      status: 'pending',
+      id: expect.any(String),
+      created_at: expect.any(String),
+    });
+    const second = await submit('admin')
+      .send({ ...input, amount_sats: 222 })
+      .expect(201);
+    await list('reader').expect(200, [second.body, first.body]);
+    const db = new DatabaseSync(path, { readOnly: true });
+    try {
+      expect(
+        db.prepare('SELECT count(*) AS n FROM transfer_requests').get(),
+      ).toEqual({ n: 2 });
+      expect(
+        db
+          .prepare('SELECT count(*) AS n FROM wallet_addresses WHERE chain=1')
+          .get(),
+      ).toEqual({ n: 0 });
+    } finally {
+      db.close();
+    }
+    expect(calls).toBe(2);
   });
 
   it('matches the fixed address in either order and separates change', () => {
