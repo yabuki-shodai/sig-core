@@ -9,6 +9,8 @@ import { createObserveModule } from '@nestjs/observe';
 import { AppController } from './handlers/app/get-handler.ts';
 import { AppService } from './services/get-hello.ts';
 import { CreateWalletHandler } from './handlers/wallet/create-handler.ts';
+import { TransferRequestHandler } from './handlers/wallet/transfer-request-handler.ts';
+import { TransferRequests } from './services/transfer-requests.ts';
 import { GetWalletHandler } from './handlers/wallet/get-handler.ts';
 import { CreateWallet } from './services/create-wallet.ts';
 import { WalletAddresses } from './services/wallet-addresses.ts';
@@ -35,6 +37,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     AppController,
     CreateWalletHandler,
     GetWalletHandler,
+    TransferRequestHandler,
   ],
   providers: [
     { provide: APP_GUARD, useClass: ApiKeyGuard },
@@ -44,6 +47,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     AppService,
     CreateWallet,
     GetWallet,
+    TransferRequests,
     WalletAddresses,
     WalletRepository,
     SignerClient,

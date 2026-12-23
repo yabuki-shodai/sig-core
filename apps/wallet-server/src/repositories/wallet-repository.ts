@@ -6,6 +6,10 @@ import {
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
+import type {
+  TransferInput,
+  TransferRequest,
+} from '../dto/transfer-request.ts';
 import type { WalletResponse } from '../dto/wallet-response.ts';
 import type { KeyInfo } from 'types';
 
@@ -19,6 +23,13 @@ const schema = (network: ReturnType<typeof bitcoinNetwork>) => `
     signer_pair_id TEXT NOT NULL, threshold INTEGER NOT NULL CHECK(threshold=2),
     script_type TEXT NOT NULL CHECK(script_type='p2wsh'),
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE(network, signer_pair_id)
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS transfer_requests (
+    id TEXT PRIMARY KEY, wallet_id TEXT NOT NULL REFERENCES wallets(id),
+    destination TEXT NOT NULL, amount_sats INTEGER NOT NULL CHECK(amount_sats>0),
+    fee_rate_sat_vb INTEGER NOT NULL CHECK(fee_rate_sat_vb>0),
+    requested_by TEXT NOT NULL, created_at TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending'
   ) STRICT;
   CREATE TABLE IF NOT EXISTS wallet_signers (
     wallet_id TEXT NOT NULL REFERENCES wallets(id), slot TEXT NOT NULL CHECK(slot IN ('A','B')),
@@ -54,6 +65,34 @@ export class WalletRepository implements OnModuleDestroy {
 
   onModuleDestroy() {
     this.database?.close();
+  }
+
+  createTransfer(walletId: string, username: string, input: TransferInput) {
+    return this.db
+      .prepare(
+        `
+      INSERT INTO transfer_requests
+        (id, wallet_id, destination, amount_sats, fee_rate_sat_vb, requested_by, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING *
+    `,
+      )
+      .get(
+        randomUUID(),
+        walletId,
+        input.destination,
+        input.amount_sats,
+        input.fee_rate_sat_vb,
+        username,
+        new Date().toISOString(),
+      ) as TransferRequest;
+  }
+
+  listTransfers(walletId: string) {
+    return this.db
+      .prepare(
+        'SELECT * FROM transfer_requests WHERE wallet_id=? ORDER BY rowid DESC',
+      )
+      .all(walletId) as TransferRequest[];
   }
 
   private readWallet(id: string) {
