@@ -121,11 +121,7 @@ describe('Bitcoin wallet registration', () => {
       ['/address/' + expected + '/txs']: [],
     };
     vi.stubGlobal('fetch', async (url: string) =>
-      url.endsWith('/block-height/0')
-        ? new Response(
-            '000000000933ea01ad0ee984209779baaec3ced90fa3f408719526f8d77f4943',
-          )
-        : Response.json(responses[new URL(url).pathname]),
+      Response.json(responses[new URL(url).pathname]),
     );
     const result = await activity('reader')
       .expect(200)
@@ -201,10 +197,6 @@ describe('Bitcoin wallet registration', () => {
     };
     vi.stubGlobal('fetch', async (url: string) => {
       const base = 'https://main.invalid/api';
-      if (url === base + '/block-height/0')
-        return new Response(
-          '000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f',
-        );
       if (!url.startsWith(base)) throw new Error('Wrong explorer');
       return Response.json(data[url.slice(base.length)]);
     });

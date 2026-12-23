@@ -38,7 +38,7 @@ wallet-server の設定は次のとおりです。両方の Signer の URL と I
 
 ## 残高照会と入金検知
 
-`apps/wallet-server/.env` に対象ネットワークの [Esplora API](https://github.com/Blockstream/esplora/blob/master/API.md) を設定して wallet-server を再起動します。アドレスを送る前に照会先のジェネシスブロックを確認します。Testnet では送金元と同じチェーンの照会先を選んでください。Testnet3 と Testnet4 はアドレス表記だけでは区別できません。
+`apps/wallet-server/.env` に対象ネットワークの [Esplora API](https://github.com/Blockstream/esplora/blob/master/API.md) を設定して wallet-server を再起動します。照会先のネットワークは自動判定しません。Testnet では送金元と同じチェーンの照会先を選んでください。Testnet3 と Testnet4 はアドレス表記だけでは区別できません。
 
 ```dotenv
 MAINNET_ESPLORA_URL=https://blockstream.info/api

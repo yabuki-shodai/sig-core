@@ -5,15 +5,6 @@ import {
 
 import type { WalletResponse } from '../dto/wallet-response.ts';
 
-// Bitcoin Core src/kernel/chainparams.cpp. Check the chain before sending an address.
-const genesis = {
-  mainnet: ['000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f'],
-  testnet: [
-    '000000000933ea01ad0ee984209779baaec3ced90fa3f408719526f8d77f4943',
-    '00000000da84f2bafbbc53dee25a72ae507ff4914b867c565be350b0da8bf043',
-  ],
-};
-
 function check(condition: unknown): asserts condition {
   if (!condition) throw new Error('Invalid Esplora response');
 }
@@ -96,11 +87,6 @@ export async function readActivity(
   }
 
   try {
-    const block = await fetch(base + '/block-height/0', {
-      signal,
-      redirect: 'error',
-    });
-    check(block.ok && genesis[network].includes((await block.text()).trim()));
     const path = '/address/' + encodeURIComponent(address);
     const [height, summary, outputs, history] = await Promise.all([
       get('/blocks/tip/height'),

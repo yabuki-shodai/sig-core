@@ -38,10 +38,6 @@ beforeEach(() => {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string) => {
-      if (url === base + '/block-height/0')
-        return new Response(
-          '000000000933ea01ad0ee984209779baaec3ced90fa3f408719526f8d77f4943',
-        );
       const key = url.slice(base.length);
       if (!url.startsWith(base) || !(key in responses))
         return new Response(null, { status: 503 });
@@ -138,17 +134,6 @@ it('does not convert an outage into an empty wallet', async () => {
   await expect(readActivity(wallet)).rejects.toMatchObject({ status: 503 });
 });
 
-it('never sends addresses to an explorer on the wrong chain', async () => {
-  vi.stubEnv('MAINNET_ESPLORA_URL', base);
-  await expect(
-    readActivity({ network: 'mainnet', first_receive_address: 'bc1qexample' }),
-  ).rejects.toMatchObject({ status: 503 });
-  expect(fetch).toHaveBeenCalledTimes(1);
-  expect(fetch).toHaveBeenCalledWith(
-    base + '/block-height/0',
-    expect.anything(),
-  );
-});
 it('does not fall back to a testnet endpoint on mainnet', async () => {
   vi.stubEnv('MAINNET_ESPLORA_URL', undefined);
   await expect(
