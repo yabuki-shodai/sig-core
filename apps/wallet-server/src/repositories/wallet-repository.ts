@@ -83,7 +83,35 @@ export class WalletRepository implements OnModuleDestroy {
     `,
       )
       .all(id) as unknown as KeyInfo[];
-    return { wallet, a, b };
+    const changes = this.db
+      .prepare(
+        'SELECT address_index, address FROM wallet_addresses WHERE wallet_id=? AND chain=1 ORDER BY address_index',
+      )
+      .all(id) as { address_index: number; address: string }[];
+    return { wallet, a, b, changes };
+  }
+
+  // 同時に発行された場合も、採番と保存を同じ書き込みトランザクションで行う。
+  addChangeAddress(id: string, derive: (index: number) => string) {
+    const db = this.db;
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const row = db
+        .prepare(
+          'SELECT COALESCE(MAX(address_index), -1) + 1 AS next FROM wallet_addresses WHERE wallet_id=? AND chain=1',
+        )
+        .get(id);
+      const index = Number(row?.next);
+      const address = derive(index);
+      db.prepare(
+        'INSERT INTO wallet_addresses(wallet_id, chain, address_index, address) VALUES(?,1,?,?)',
+      ).run(id, index, address);
+      db.exec('COMMIT');
+      return { chain: 1 as const, address_index: index, address };
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
   }
 
   findPair() {
