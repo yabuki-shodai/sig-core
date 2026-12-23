@@ -11,6 +11,7 @@ import { AppService } from './services/get-hello.ts';
 import { CreateWalletHandler } from './handlers/wallet/create-handler.ts';
 import { GetWalletHandler } from './handlers/wallet/get-handler.ts';
 import { CreateWallet } from './services/create-wallet.ts';
+import { WalletAddresses } from './services/wallet-addresses.ts';
 import { GetWallet } from './services/get-wallet.ts';
 import { WalletRepository } from './repositories/wallet-repository.ts';
 import { EsploraClient } from './clients/esplora-client.ts';
@@ -43,6 +44,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     AppService,
     CreateWallet,
     GetWallet,
+    WalletAddresses,
     WalletRepository,
     SignerClient,
     EsploraClient,

@@ -35,6 +35,12 @@ describe('Bitcoin wallet registration', () => {
       .post('/wallets')
       .set('Authorization', 'Bearer admin');
 
+  const issueChange = (id: string, role = 'admin') =>
+    request(app.getHttpServer())
+      .post('/wallets/' + id + '/change-addresses')
+      .set('X-API-Key', 'test-api-key')
+      .set('Authorization', 'Bearer ' + role);
+
   beforeEach(async () => {
     second = b;
     calls = 0;
@@ -161,6 +167,11 @@ describe('Bitcoin wallet registration', () => {
     expect(wallet.network).toBe('mainnet');
     const address = wallet.first_receive_address;
     expect(address).toMatch(/^bc1q[a-z0-9]{58}$/);
+    await issueChange(wallet.id).expect(409);
+    const change = multisigAddress(mainA, mainB, 1, 0);
+    await issueChange(wallet.id)
+      .set('X-Bitcoin-Network', 'mainnet')
+      .expect(201, { chain: 1, address_index: 0, address: change });
     expect(address).toBe(multisigAddress(mainB, mainA, 0, 0));
     expect(() => multisigAddress(mainA, b, 0, 0)).toThrow();
     expect(() =>
@@ -178,6 +189,20 @@ describe('Bitcoin wallet registration', () => {
     const txid = 'a'.repeat(64);
     const status = { confirmed: false };
     const data: Record<string, unknown> = {
+      ['/address/' + change]: {
+        address: change,
+        chain_stats: { ...stats, funded_txo_sum: 45 },
+        mempool_stats: stats,
+      },
+      ['/address/' + change + '/utxo']: [
+        {
+          txid: 'c'.repeat(64),
+          status: { confirmed: true, block_height: 99 },
+          value: 45,
+          vout: 1,
+        },
+      ],
+      ['/address/' + change + '/txs']: [],
       '/blocks/tip/height': 100,
       ['/address/' + address]: {
         address,
@@ -213,9 +238,18 @@ describe('Bitcoin wallet registration', () => {
     expect(balance.body).toMatchObject({
       network: 'mainnet',
       address,
-      total_sats: 123,
+      total_sats: 168,
       pending_sats: 123,
-      utxos: [{ value_sats: 123 }],
+      utxos: [
+        { chain: 0, value_sats: 123 },
+        {
+          chain: 1,
+          address_index: 0,
+          address: change,
+          value_sats: 45,
+          confirmations: 2,
+        },
+      ],
     });
     const history = await read(
       '/wallets/' + wallet.id + '/transactions',
@@ -225,6 +259,51 @@ describe('Bitcoin wallet registration', () => {
       address,
       transactions: [{ change_sats: 123 }],
     });
+  });
+
+  it('allocates distinct change paths, persists them and rejects tampering', async () => {
+    dbDir = mkdtempSync(join(tmpdir(), 'sig-wallet-'));
+    const path = join(dbDir, 'wallet.sqlite');
+    vi.stubEnv('WALLET_DB_PATH', path);
+    const { body: wallet } = await post().expect(201);
+    await issueChange(wallet.id, 'reader').expect(403);
+    await issueChange(wallet.id)
+      .set('X-Bitcoin-Network', 'mainnet')
+      .expect(409);
+    await issueChange('missing').expect(404);
+    const issued = await Promise.all([
+      issueChange(wallet.id).expect(201),
+      issueChange(wallet.id).expect(201),
+    ]);
+    const rows = [0, 1].map((index) => ({
+      chain: 1,
+      address_index: index,
+      address: multisigAddress(a, b, 1, index),
+    }));
+    expect(issued.map((r) => r.body)).toEqual(expect.arrayContaining(rows));
+    expect(calls).toBe(2);
+    const db = new DatabaseSync(path);
+    try {
+      expect(
+        db
+          .prepare(
+            'SELECT chain,address_index,address FROM wallet_addresses WHERE wallet_id=? ORDER BY chain,address_index',
+          )
+          .all(wallet.id),
+      ).toEqual([{ chain: 0, address_index: 0, address: expected }, ...rows]);
+      db.exec(
+        "UPDATE wallet_addresses SET address='bad' WHERE chain=1 AND address_index=0",
+      );
+      await issueChange(wallet.id).expect(409);
+      await request(app.getHttpServer())
+        .get('/wallets/' + wallet.id + '/balance')
+        .set('X-API-Key', 'test-api-key')
+        .set('Authorization', 'Bearer reader')
+        .expect(409);
+      expect(calls).toBe(2);
+    } finally {
+      db.close();
+    }
   });
 
   it('matches the fixed address in either order and separates change', () => {

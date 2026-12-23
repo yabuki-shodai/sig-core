@@ -1,63 +1,58 @@
 import {
   BadRequestException,
   ServiceUnavailableException,
-  ConflictException,
   Inject,
   Injectable,
 } from '@nestjs/common';
 import { EsploraClient } from '../clients/esplora-client.ts';
 import type { Stats, Entry, Transaction } from '../dto/esplora-response.ts';
-import { WalletRepository } from '../repositories/wallet-repository.ts';
-import { firstAddress } from './first-address.ts';
+import { WalletAddresses } from './wallet-addresses.ts';
 
 @Injectable()
 export class GetWallet {
   constructor(
     @Inject(EsploraClient) private readonly esplora: EsploraClient,
-    @Inject(WalletRepository) private readonly repository: WalletRepository,
+    @Inject(WalletAddresses) private readonly addresses: WalletAddresses,
   ) {}
 
   get(id: string) {
-    const { wallet, a, b } = this.repository.get(id);
-    if (!a || !b || firstAddress(a, b) !== wallet.first_receive_address) {
-      throw new ConflictException('Address mismatch');
-    }
-    return wallet;
+    return this.addresses.read(id).wallet;
   }
 
   list() {
-    const pair = this.repository.findPair();
+    const pair = this.addresses.findPair();
     return pair ? [this.get(String(pair.id))] : [];
   }
 
   async balance(id: string) {
-    const { network, first_receive_address: address } = this.get(id);
-    const [stats, outputs, tip] = await Promise.all([
-      this.esplora.getBalance(address),
-      this.esplora.getUtxos(address),
+    const { wallet, changes } = this.addresses.read(id);
+    const address = wallet.first_receive_address;
+    const sources = [
+      { chain: 0, address_index: 0, address },
+      ...changes.map((c) => ({ ...c, chain: 1 })),
+    ];
+    const [tip, balances] = await Promise.all([
       this.esplora.getBlockHeight(),
+      Promise.all(sources.map((source) => this.addressBalance(source.address))),
     ]);
-    if (stats?.address !== address || !Array.isArray(outputs))
-      throw new ServiceUnavailableException();
-
-    const confirmed_sats = this.integer(this.net(stats.chain_stats));
-    const pending_sats = this.net(stats.mempool_stats);
+    const confirmed_sats = this.integer(
+      balances.reduce((sum, b) => sum + b.confirmed, 0),
+    );
+    const pending_sats = balances.reduce((sum, b) => sum + b.pending, 0);
     const total_sats = this.integer(confirmed_sats + pending_sats);
-    const utxos = outputs.map((output) => ({
-      ...this.entry(output, tip),
-      vout: this.integer(output.vout),
-      value_sats: this.integer(output.value),
-    }));
-
-    // 別々に取得した残高と未使用出力の整合性はサーバーで確認する。
+    const utxos = balances.flatMap(({ outputs }, i) =>
+      outputs.map((output) => ({
+        ...sources[i],
+        ...this.entry(output, tip),
+        vout: this.integer(output.vout),
+        value_sats: output.value,
+      })),
+    );
     const unique = new Set(utxos.map((u) => u.txid + ':' + u.vout));
-    if (
-      unique.size !== utxos.length ||
-      utxos.reduce((sum, u) => sum + u.value_sats, 0) !== total_sats
-    )
-      throw new ServiceUnavailableException('Inconsistent UTXOs');
+    if (unique.size !== utxos.length)
+      throw new ServiceUnavailableException('Duplicate UTXO');
     return {
-      network,
+      network: wallet.network,
       address,
       confirmed_sats,
       pending_sats,
@@ -67,21 +62,39 @@ export class GetWallet {
     };
   }
 
+  // いずれかのアドレスの照会に失敗した場合は、部分的な残高を返さない。
+  private async addressBalance(address: string) {
+    const [stats, outputs] = await Promise.all([
+      this.esplora.getBalance(address),
+      this.esplora.getUtxos(address),
+    ]);
+    if (stats?.address !== address || !Array.isArray(outputs))
+      throw new ServiceUnavailableException();
+    const confirmed = this.integer(this.net(stats.chain_stats));
+    const pending = this.net(stats.mempool_stats);
+    const total = outputs.reduce((sum, u) => sum + this.integer(u?.value), 0);
+    if (total !== confirmed + pending)
+      throw new ServiceUnavailableException('Inconsistent UTXOs');
+    return { confirmed, pending, outputs };
+  }
+
   async transactions(id: string, after?: string) {
     if (
       after !== undefined &&
       (typeof after !== 'string' || !this.txid.test(after))
     )
       throw new BadRequestException('Invalid transaction cursor');
-    const { network, first_receive_address: address } = this.get(id);
+    const { wallet, changes } = this.addresses.read(id);
+    const { network, first_receive_address: address } = wallet;
+    const owned = new Set([address, ...changes.map((c) => c.address)]);
     const [history, tip] = await Promise.all([
-      this.esplora.getTransactions(address, after),
+      changes.length
+        ? this.mergedHistory([...owned], after)
+        : this.esplora.getTransactions(address, after),
       this.esplora.getBlockHeight(),
     ]);
     if (!Array.isArray(history)) throw new ServiceUnavailableException();
-    const transactions = history.map((tx) =>
-      this.transaction(tx, tip, address),
-    );
+    const transactions = history.map((tx) => this.transaction(tx, tip, owned));
     // Esplora は未承認分とは別に、承認済み取引を最大25件返す。
     const confirmed = transactions.filter((tx) => tx.confirmations > 0);
     const next = confirmed.length === 25 ? confirmed[24].txid : null;
@@ -92,6 +105,61 @@ export class GetWallet {
       next,
       checked_at: new Date().toISOString(),
     };
+  }
+
+  // Esplora のカーソルはアドレスごとに異なる。各履歴を新しい順に併合し、同じ取引は一度だけ数える。
+  private async mergedHistory(addresses: string[], after?: string) {
+    const seen = new Map<string, Transaction>();
+    let queries = addresses.map((address) => ({
+      address,
+      cursor: undefined as string | undefined,
+    }));
+    while (queries.length) {
+      const pages = await Promise.all(
+        queries.map((q) => this.esplora.getTransactions(q.address, q.cursor)),
+      );
+      const more = pages.flatMap((page, i) => {
+        if (!Array.isArray(page)) throw new ServiceUnavailableException();
+        for (const tx of page) {
+          if (!tx?.status || !this.txid.test(tx.txid))
+            throw new ServiceUnavailableException();
+          seen.set(tx.txid, tx);
+        }
+        const confirmed = page.filter((tx) => tx.status.confirmed);
+        const last = confirmed.at(-1);
+        if (confirmed.length !== 25 || !last) return [];
+        if (last.txid === queries[i].cursor)
+          throw new ServiceUnavailableException();
+        return [
+          {
+            address: queries[i].address,
+            cursor: last.txid,
+            height: last.status.block_height,
+          },
+        ];
+      });
+      const all = [...seen.values()];
+      const confirmed = all
+        .filter((tx) => tx.status.confirmed)
+        .sort((a, b) => b.status.block_height - a.status.block_height);
+      const start = after
+        ? confirmed.findIndex((tx) => tx.txid === after) + 1
+        : 0;
+      const page = confirmed.slice(start, start + 25);
+      const boundary = page[24]?.status.block_height;
+      queries = more.filter(
+        (q) =>
+          (after && !start) || boundary === undefined || q.height >= boundary,
+      );
+      if (!queries.length) {
+        if (after && !start)
+          throw new BadRequestException('Unknown transaction cursor');
+        return after
+          ? page
+          : [...all.filter((tx) => !tx.status.confirmed), ...page];
+      }
+    }
+    return [];
   }
 
   private readonly txid = /^[0-9a-f]{64}$/;
@@ -126,8 +194,8 @@ export class GetWallet {
     return { txid: item.txid, confirmations };
   }
 
-  // 同じアドレスへのお釣りを含む受取額から、使用した出力の合計を引く。
-  private transaction(tx: Transaction, tip: number, address: string) {
+  // お釣りアドレスへの戻り分を含む受取額から、使用した出力の合計を引く。
+  private transaction(tx: Transaction, tip: number, owned: Set<string>) {
     const entry = this.entry(tx, tip);
     if (!Array.isArray(tx.vin) || !Array.isArray(tx.vout))
       throw new ServiceUnavailableException();
@@ -136,12 +204,12 @@ export class GetWallet {
     for (const vin of tx.vin) {
       if (vin?.is_coinbase) continue;
       if (!vin?.prevout) throw new ServiceUnavailableException();
-      if (vin.prevout.scriptpubkey_address === address)
+      if (owned.has(vin.prevout.scriptpubkey_address ?? ''))
         spent += this.integer(vin.prevout.value);
     }
     for (const output of tx.vout) {
       if (!output) throw new ServiceUnavailableException();
-      if (output.scriptpubkey_address === address)
+      if (owned.has(output.scriptpubkey_address ?? ''))
         received += this.integer(output.value);
     }
     const block_time = entry.confirmations

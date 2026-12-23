@@ -21,7 +21,7 @@ pnpm --filter wallet-server build
 1. [設定例](../../apps/wallet-server/.env.example) を同じディレクトリの `.env` にコピーする。各 URL に Terraform の `invoke_url`、ID に初期化時のウォレット ID を設定する。`BITCOIN_NETWORK` を両 Signer と管理画面に合わせる。Mainnet では `SIGNER_A_XPUB` と `SIGNER_B_XPUB`、Testnet では `SIGNER_A_TPUB` と `SIGNER_B_TPUB` に各 Signer の管理者が初期化時に確認した `account_extended_public_key` を設定する。マスター拡張公開鍵とは異なる。AWS の認証情報は SDK の標準プロバイダーから取得する。
 2. [Cognito の設定](../../apps/wallet-server/COGNITO.md) に従い、ユーザープール、アプリクライアントとサーバー間の共有キー `WALLET_SERVER_API_KEY` を設定する。DB パスは起動時の作業ディレクトリ基準。機密情報を含むためファイルへのアクセスを制限する。
 3. `cd apps/wallet-server` の後、`node --env-file=.env dist/main.js` で起動。ローカル開発用のため外部に公開しない。
-4. wallet-admin はすべてのリクエストに `X-API-Key` を付ける。登録時は `X-Bitcoin-Network` に `mainnet` または `testnet` を指定する。省略時は従来どおり `testnet` として扱い、サーバー設定と異なる場合は 409 を返す。さらに `Authorization: Bearer <wallet-admin グループのアクセストークン>` を付けて `POST /wallets` を呼ぶ。応答の ID を使い、管理者または閲覧者のアクセストークンで `GET /wallets/{id}` を呼ぶ。DB に保存した最初のアドレスを返す。追加アドレスの発行は行わない。
+4. wallet-admin はすべてのリクエストに `X-API-Key` を付ける。登録時は `X-Bitcoin-Network` に `mainnet` または `testnet` を指定する。省略時は従来どおり `testnet` として扱い、サーバー設定と異なる場合は 409 を返す。さらに `Authorization: Bearer <wallet-admin グループのアクセストークン>` を付けて `POST /wallets` を呼ぶ。応答の ID を使い、管理者または閲覧者のアクセストークンで `GET /wallets/{id}` を呼ぶ。DB に保存した最初のアドレスを返す。照会だけでは新しいアドレスを発行しない。
 
 ## 責務
 
@@ -69,12 +69,18 @@ Signer ごとに実行権限、KMS 鍵、DynamoDB テーブルを分離する。
 | 未初期化、鍵の変更、検証失敗 | 409 | 登録・上書きをしない |
 | Signer の設定不足、タイムアウトや障害 | 503 | 部分保存しない |
 
-`GET /wallets/{id}` は保存済みの ID と公開鍵を設定値と照合し、最初の受取アドレスを再計算する。鍵やアドレスに不整合があれば 409 を返し、アドレスを表示しない。未登録なら 404。取得時に Signer への通信は行わない。
+`GET /wallets/{id}` は保存済みの ID と公開鍵を設定値と照合し、受取アドレスと発行済みのお釣りアドレスを再計算する。鍵やアドレスに不整合があれば 409 を返し、アドレスを表示しない。未登録なら 404。取得時に Signer への通信は行わない。
 
-`GET /wallets/{id}/balance` と `GET /wallets/{id}/transactions` は管理者と閲覧者が利用できる。同じ照合を通った受取アドレスだけを [設定済みの Esplora](../../apps/wallet-admin/README.md) に問い合わせる。金額の単位は satoshi。
+### お釣りアドレスの発行
 
-- `/balance` では、`confirmed_sats` は承認済み残高、`pending_sats` は未承認の純増減、`total_sats` は両者の合計。UTXO 一覧と合計が一致しない場合や照会障害時は 503 を返す。
-- `/transactions` の初回の履歴は未承認分と最新の承認済み最大25件。`next` があれば `?after={next}` で古い承認済み取引を取得できる。
+`POST /wallets/{id}/change-addresses` は管理者用。登録と同じ認証ヘッダーと `X-Bitcoin-Network` を使い、本文は不要。検証済みの公開鍵ペアから [BIP48](https://github.com/bitcoin/bips/blob/master/bip-0048.mediawiki) の内部チェーン `1/0`、`1/1` の順で導出する。採番と保存を SQLite の同一トランザクションで行い、201 で `chain`、`address_index`、`address` を返す。成功するたびに新しい番号を使う。送金や署名は行わない。
+
+### 残高と履歴
+
+`GET /wallets/{id}/balance` と `GET /wallets/{id}/transactions` は管理者と閲覧者が利用できる。照合済みの受取アドレスと発行済みのお釣りアドレスを [設定済みの Esplora](../../apps/wallet-admin/README.md) に問い合わせる。金額の単位は satoshi。
+
+- `/balance` では、`confirmed_sats` は承認済み残高、`pending_sats` は未承認の純増減、`total_sats` は両者の合計。UTXO ごとに `address`、`chain`、`address_index` を付ける。アドレス別の集計と UTXO が一致しない場合や、一部でも照会に失敗した場合は 503 を返す。
+- `/transactions` の履歴では複数アドレスに共通する取引 ID をまとめ、全保有アドレスの受取額から使用額を引く。初回は未承認分と最新の承認済み最大25件。`next` があれば `?after={next}` で古い承認済み取引を取得できる。
 
 `GET /wallets` は管理者または閲覧者のアクセストークンで固定ペアを検索する。未登録なら空配列、登録済みなら ID 指定と同じ照合を行って 1 件の配列を返す。不整合時は 409 を返す。
 

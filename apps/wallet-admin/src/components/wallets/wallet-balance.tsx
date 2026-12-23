@@ -6,7 +6,7 @@ import { formatBtc } from "@/utils/bitcoin";
 export default function WalletBalance({ balance }: { balance: WalletBalanceResponse }) {
   return (
     <DetailPanel
-      title="受取アドレスの残高"
+      title="ウォレット残高"
       rows={[
         ["承認済み", formatBtc(balance.confirmed_sats) + " BTC"],
         ["未承認の増減", formatBtc(balance.pending_sats) + " BTC"],
