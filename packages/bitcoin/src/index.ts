@@ -11,17 +11,17 @@ export function accountPath(network: BitcoinNetwork) {
 function childKey(info: KeyInfo, chain: 0 | 1, index: number) {
   const encoded = info.account_extended_public_key;
   if (
-    info.network !== "testnet" ||
-    info.derivation_path !== accountPath("testnet") ||
+    (info.network !== "testnet" && info.network !== "mainnet") ||
+    info.derivation_path !== accountPath(info.network) ||
     typeof info.master_fingerprint !== "string" ||
     !/^[a-f0-9]{8}$/.test(info.master_fingerprint) ||
     typeof encoded !== "string" ||
-    !encoded.startsWith("tpub") ||
+    !encoded.startsWith(info.network === "testnet" ? "tpub" : "xpub") ||
     encoded.length !== 111
   ) {
-    throw new Error("Invalid testnet key metadata");
+    throw new Error("Invalid Bitcoin key metadata");
   }
-  const account = HDKey.fromExtendedKey(encoded, testnetVersions);
+  const account = HDKey.fromExtendedKey(encoded, info.network === "testnet" ? testnetVersions : undefined);
   if (
     account.depth !== 4 ||
     account.index !== 0x80000002 ||
@@ -33,10 +33,11 @@ function childKey(info: KeyInfo, chain: 0 | 1, index: number) {
   return Buffer.from(child.publicKey!);
 }
 
-export function testnetAddress(a: KeyInfo, b: KeyInfo, chain: 0 | 1, index: number) {
+export function multisigAddress(a: KeyInfo, b: KeyInfo, chain: 0 | 1, index: number) {
   if ((chain !== 0 && chain !== 1) || !Number.isInteger(index) || index < 0 || index >= 2 ** 31) {
     throw new Error("Invalid address path");
   }
+  if (a.network !== b.network) throw new Error("Signer network mismatch");
   const [first, second] = [childKey(a, chain, index), childKey(b, chain, index)].sort(
     Buffer.compare,
   );
@@ -50,5 +51,5 @@ export function testnetAddress(a: KeyInfo, b: KeyInfo, chain: 0 | 1, index: numb
     Buffer.of(0x52, 0xae),
   ]);
   const program = createHash("sha256").update(script).digest();
-  return bech32.encode("tb", [0, ...bech32.toWords(program)]);
+  return bech32.encode(a.network === "mainnet" ? "bc" : "tb", [0, ...bech32.toWords(program)]);
 }

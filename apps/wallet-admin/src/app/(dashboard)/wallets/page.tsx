@@ -18,14 +18,13 @@ export default async function WalletsPage() {
   if (!initial.wallet && !initial.error) {
     const user = await authClient.getCurrentUser(token).catch(handleCurrentUserError);
     if (!user) initial = failure(WalletError.PermissionCheckFailed);
-    else if (network === "mainnet") initial = failure(WalletError.MainnetRegistrationUnsupported);
     else initial = { wallet: null, canRegister: user.admin === true };
   }
 
   return (
     <>
       <WalletDetails key={initial.wallet?.id} initial={initial} network={network} />
-      {initial.wallet && network === "testnet" && (
+      {initial.wallet && (
         <Suspense fallback={<p>残高を照会中…</p>}>
           <WalletActivity token={token} wallet={initial.wallet} />
         </Suspense>

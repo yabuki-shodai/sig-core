@@ -3,6 +3,17 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 
+import type { WalletResponse } from '../dto/wallet-response.js';
+
+// Bitcoin Core src/kernel/chainparams.cpp. Check the chain before sending an address.
+const genesis = {
+  mainnet: ['000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f'],
+  testnet: [
+    '000000000933ea01ad0ee984209779baaec3ced90fa3f408719526f8d77f4943',
+    '00000000da84f2bafbbc53dee25a72ae507ff4914b867c565be350b0da8bf043',
+  ],
+};
+
 function check(condition: unknown): asserts condition {
   if (!condition) throw new Error('Invalid Esplora response');
 }
@@ -61,12 +72,22 @@ function transaction(value: unknown, tip: number, address: string) {
   return { ...info, block_time, change_sats: received - spent };
 }
 
-export async function readActivity(address: string, after?: string) {
+export async function readActivity(
+  {
+    network,
+    first_receive_address: address,
+  }: Pick<WalletResponse, 'network' | 'first_receive_address'>,
+  after?: string,
+) {
   if (after !== undefined && (typeof after !== 'string' || !hash.test(after)))
     throw new BadRequestException('Invalid transaction cursor');
-  const base = process.env.TESTNET_ESPLORA_URL?.trim().replace(/\/+$/, '');
+  const url =
+    network === 'mainnet'
+      ? process.env.MAINNET_ESPLORA_URL
+      : process.env.TESTNET_ESPLORA_URL;
+  const base = url?.trim().replace(/\/+$/, '');
   if (!base)
-    throw new ServiceUnavailableException('Testnet explorer not configured');
+    throw new ServiceUnavailableException('Bitcoin explorer not configured');
   const signal = AbortSignal.timeout(10000);
   async function get(path: string): Promise<unknown> {
     const response = await fetch(base + path, { signal, redirect: 'error' });
@@ -75,6 +96,11 @@ export async function readActivity(address: string, after?: string) {
   }
 
   try {
+    const block = await fetch(base + '/block-height/0', {
+      signal,
+      redirect: 'error',
+    });
+    check(block.ok && genesis[network].includes((await block.text()).trim()));
     const path = '/address/' + encodeURIComponent(address);
     const [height, summary, outputs, history] = await Promise.all([
       get('/blocks/tip/height'),
@@ -112,7 +138,7 @@ export async function readActivity(address: string, after?: string) {
       confirmed.length === 25 &&
       (after || integer(record(stats.chain_stats).tx_count) > 25);
     return {
-      network: 'testnet' as const,
+      network,
       address,
       confirmed_sats,
       pending_sats,
@@ -123,6 +149,6 @@ export async function readActivity(address: string, after?: string) {
       checked_at: new Date().toISOString(),
     };
   } catch {
-    throw new ServiceUnavailableException('Testnet activity unavailable');
+    throw new ServiceUnavailableException('Bitcoin activity unavailable');
   }
 }

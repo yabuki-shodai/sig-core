@@ -1,14 +1,21 @@
 # SigCore ウォレット管理画面
 
-Bitcoin testnet のローカル開発用です。外部には公開しないでください。
+Bitcoin Mainnet と Testnet に対応したローカル開発用の管理画面です。外部には公開しないでください。
 
 ## ネットワーク設定
 
-`apps/wallet-admin/.env` の `BITCOIN_NETWORK` に `testnet`（既定）または `mainnet` を指定し、管理画面を再起動してください。再ビルドは不要です。ほかの値は設定エラーになります。
+`apps/wallet-admin/.env` と `apps/wallet-server/.env` の `BITCOIN_NETWORK` に `testnet`（既定）または `mainnet` の同じ値を指定し、両方のサービスを再起動してください。再ビルドは不要です。ほかの値は設定エラーになります。
 
 この設定は管理画面のネットワーク表示とウォレット応答の照合に使用します。接続先は `WALLET_SERVER_URL` で指定します。応答のネットワークまたは受取アドレスの形式が設定に合わない場合は、アドレスと QR コードを表示しません。
 
-同梱の wallet-server は Testnet 専用です。`mainnet` は対応する外部サーバーに登録済みのウォレットの表示に限ります。管理画面の設定を変更しても、既存の鍵やウォレットは変換されません。
+wallet-server の設定は次のとおりです。両方の Signer の URL と ID も対象ネットワークのものに合わせます。ネットワークを変更しても、既存の鍵やウォレットは変換されません。DB は別々のファイルを指定してください。
+
+| 設定 | Mainnet | Testnet |
+| --- | --- | --- |
+| `BITCOIN_NETWORK` | `mainnet` | `testnet` |
+| Signer のアカウント拡張公開鍵 | `SIGNER_A_XPUB`、`SIGNER_B_XPUB` | `SIGNER_A_TPUB`、`SIGNER_B_TPUB` |
+| DB パス（既定値） | `MAINNET_WALLET_DB_PATH`（`wallet-mainnet.sqlite`） | `WALLET_DB_PATH`（`wallet.sqlite`） |
+| 照会先 | `MAINNET_ESPLORA_URL` | `TESTNET_ESPLORA_URL` |
 
 ## 起動手順
 
@@ -23,17 +30,18 @@ Bitcoin testnet のローカル開発用です。外部には公開しないで�
 
 4. [ログイン画面](http://127.0.0.1:3001/login) で Cognito のユーザー名とパスワードを入力します。初回は `/new-password` で仮パスワードを変更し、`/mfa` で認証アプリに QR コードを登録して6桁のコードを入力します。認証が完了すると `/wallets` に移動します。
 
-閲覧者はウォレットの確認と受取アドレスのコピーができます。管理者は未登録の場合にウォレットを登録できます。固定ペア用の最初のアドレスだけを表示します。Testnet では、このアドレスの残高・UTXO・入出金履歴も確認できます。
+閲覧者はウォレットの確認と受取アドレスのコピーができます。管理者は未登録の場合にウォレットを登録できます。固定ペア用の最初のアドレスだけを表示します。両ネットワークで、このアドレスの残高・UTXO・入出金履歴も確認できます。
 
 認証後はアクセストークンだけを HttpOnly・SameSite=Strict の Cookie に保存します。本番ビルドでは Secure Cookie を使用するため HTTPS が必要です。Cookie は JWT の有効期限に失効し、操作や再読み込みで延長されません。期限が切れたらパスワードと認証アプリのコードで再ログインしてください。
 
 ログアウト時は Cookie を削除し、Cognito に同じユーザーの全端末のサインアウトを要求します。通信障害などで失効要求が失敗した場合、発行済みのトークンは期限まで有効な可能性があります。[移行時の失効手順](../wallet-server/COGNITO.md#移行時の失効手順)も参照してください。
 
-## Testnet の残高照会と入金検知
+## 残高照会と入金検知
 
-`apps/wallet-server/.env` に利用する Bitcoin Testnet の [Esplora API](https://github.com/Blockstream/esplora/blob/master/API.md) を設定して wallet-server を再起動します。送金元と同じテストネットの照会先を選んでください。Testnet3 と Testnet4 はアドレス表記だけでは区別できません。
+`apps/wallet-server/.env` に対象ネットワークの [Esplora API](https://github.com/Blockstream/esplora/blob/master/API.md) を設定して wallet-server を再起動します。アドレスを送る前に照会先のジェネシスブロックを確認します。Testnet では送金元と同じチェーンの照会先を選んでください。Testnet3 と Testnet4 はアドレス表記だけでは区別できません。
 
 ```dotenv
+MAINNET_ESPLORA_URL=https://blockstream.info/api
 TESTNET_ESPLORA_URL=https://blockstream.info/testnet/api
 ```
 

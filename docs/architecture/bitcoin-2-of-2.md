@@ -2,7 +2,7 @@
 
 **決定事項**　送金には Signer A と Signer B の両方の署名を必要とする。第三の鍵や片方だけで送金できる経路は設けない。
 
-**初期実装**　Bitcoin testnet で、固定の Signer ペアから 1 つのウォレットを登録し、最初の受取アドレスを再現する。DB は Node.js 標準の SQLite を使用する。[管理画面](../../apps/wallet-admin/README.md)で登録、受取アドレスの確認、残高と入出金履歴の照会ができる。承認・送金・復旧は今後の作業。
+**初期実装**　Bitcoin Mainnet と Testnet の各ネットワークで、固定の Signer ペアから 1 つのウォレットを登録し、最初の受取アドレスを再現する。DB は Node.js 標準の SQLite を使用する。[管理画面](../../apps/wallet-admin/README.md)で登録、受取アドレスの確認、残高と入出金履歴の照会ができる。承認・送金・復旧は今後の作業。
 
 ## ローカルでの起動
 
@@ -16,12 +16,12 @@ pnpm --filter wallet-server test:e2e
 pnpm --filter wallet-server build
 ```
 
-実際の登録には [dev デプロイ手順](../infra/deploy.md) に沿って更新した独立した testnet Signer が 2 台必要。各 Signer の Terraform 出力 `wallet_key_info_invoke_arn` に対する `execute-api:Invoke` のみを呼び出し元に許可する。
+実際の登録には 対象ネットワークで初期化した独立した Signer が 2 台必要。Testnet は [dev デプロイ手順](../infra/deploy.md) を参照。各 Signer の Terraform 出力 `wallet_key_info_invoke_arn` に対する `execute-api:Invoke` のみを呼び出し元に許可する。
 
-1. [設定例](../../apps/wallet-server/.env.example) を同じディレクトリの `.env` にコピーする。各 URL に Terraform の `invoke_url`、ID に初期化時のウォレット ID を設定する。`SIGNER_A_TPUB` と `SIGNER_B_TPUB` には各 Signer の管理者が初期化時に確認した `account_extended_public_key` を設定する。マスター拡張公開鍵とは異なる。AWS の認証情報は SDK の標準プロバイダーから取得する。
+1. [設定例](../../apps/wallet-server/.env.example) を同じディレクトリの `.env` にコピーする。各 URL に Terraform の `invoke_url`、ID に初期化時のウォレット ID を設定する。`BITCOIN_NETWORK` を両 Signer と管理画面に合わせる。Mainnet では `SIGNER_A_XPUB` と `SIGNER_B_XPUB`、Testnet では `SIGNER_A_TPUB` と `SIGNER_B_TPUB` に各 Signer の管理者が初期化時に確認した `account_extended_public_key` を設定する。マスター拡張公開鍵とは異なる。AWS の認証情報は SDK の標準プロバイダーから取得する。
 2. [Cognito の設定](../../apps/wallet-server/COGNITO.md) に従い、ユーザープール、アプリクライアントとサーバー間の共有キー `WALLET_SERVER_API_KEY` を設定する。DB パスは起動時の作業ディレクトリ基準。機密情報を含むためファイルへのアクセスを制限する。
 3. `cd apps/wallet-server` の後、`node --env-file=.env dist/main.js` で起動。ローカル開発用のため外部に公開しない。
-4. wallet-admin はすべてのリクエストに `X-API-Key` を付ける。さらに `Authorization: Bearer <wallet-admin グループのアクセストークン>` を付けて `POST /wallets` を呼ぶ。応答の ID を使い、管理者または閲覧者のアクセストークンで `GET /wallets/{id}` を呼ぶ。DB に保存した最初のアドレスを返す。追加アドレスの発行は行わない。
+4. wallet-admin はすべてのリクエストに `X-API-Key` を付ける。登録時は `X-Bitcoin-Network` に `mainnet` または `testnet` を指定する。省略時は従来どおり `testnet` として扱い、サーバー設定と異なる場合は 409 を返す。さらに `Authorization: Bearer <wallet-admin グループのアクセストークン>` を付けて `POST /wallets` を呼ぶ。応答の ID を使い、管理者または閲覧者のアクセストークンで `GET /wallets/{id}` を呼ぶ。DB に保存した最初のアドレスを返す。追加アドレスの発行は行わない。
 
 ## 責務
 
@@ -51,7 +51,7 @@ Signer ごとに実行権限、KMS 鍵、DynamoDB テーブルを分離する。
 ### Signer の拡張
 
 - 既存の `extended_public_key` の意味を維持し、IAM 認証付きの `GET /wallet/key-info` を追加する。
-- 応答は `id`、`network`、`master_fingerprint`、`derivation_path`、`account_extended_public_key`。最後の項目には testnet の `m/48'/1'/0'/2'` に対応する拡張公開鍵を返す。
+- 応答は `id`、`network`、`master_fingerprint`、`derivation_path`、`account_extended_public_key`。最後の項目には [BIP48](https://github.com/bitcoin/bips/blob/master/bip-0048.mediawiki) の Mainnet `m/48'/0'/0'/2'` または Testnet `m/48'/1'/0'/2'` に対応する拡張公開鍵を返す。
 - dev では旧形式の鍵を引き継がず、[新しい Signer A・B を初期化する](../infra/deploy.md)。旧レコードの移行・削除は行わない。公開情報が不足する旧レコードへの `GET /wallet/key-info` は 409 を返す。
 
 ## wallet-server の登録 API

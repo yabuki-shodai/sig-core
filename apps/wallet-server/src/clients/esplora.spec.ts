@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { readActivity } from './esplora.js';
 
 const address = 'tb1qexample';
+const wallet = { network: 'testnet' as const, first_receive_address: address };
 const base = 'https://test.invalid/api';
 const path = '/address/' + address;
 const txid = 'a'.repeat(64);
@@ -37,6 +38,10 @@ beforeEach(() => {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string) => {
+      if (url === base + '/block-height/0')
+        return new Response(
+          '000000000933ea01ad0ee984209779baaec3ced90fa3f408719526f8d77f4943',
+        );
       const key = url.slice(base.length);
       if (!url.startsWith(base) || !(key in responses))
         return new Response(null, { status: 503 });
@@ -65,7 +70,7 @@ it('tracks pending deposits, confirmation depth and multiple outputs', async () 
     { ...deposit, txid: id, status: pending, vout: [own(10)] },
     deposit,
   ];
-  expect(await readActivity(address)).toMatchObject({
+  expect(await readActivity(wallet)).toMatchObject({
     confirmed_sats: 1000,
     pending_sats: 10,
     total_sats: 1010,
@@ -96,7 +101,7 @@ it('deducts unconfirmed spends net of change', async () => {
     },
     deposit,
   ];
-  const result = await readActivity(address);
+  const result = await readActivity(wallet);
   expect(result.total_sats).toBe(250);
   expect(result.transactions[0].change_sats).toBe(-750);
 });
@@ -113,9 +118,9 @@ it('pages through confirmed history using the last confirmed txid', async () => 
   }));
   const cursor = '24'.padStart(64, '0');
   responses[path + '/txs/chain/' + cursor] = [deposit];
-  expect((await readActivity(address)).next).toBe(cursor);
-  expect((await readActivity(address, cursor)).next).toBeNull();
-  await expect(readActivity(address, '../')).rejects.toMatchObject({
+  expect((await readActivity(wallet)).next).toBe(cursor);
+  expect((await readActivity(wallet, cursor)).next).toBeNull();
+  await expect(readActivity(wallet, '../')).rejects.toMatchObject({
     status: 400,
   });
 });
@@ -124,11 +129,30 @@ it.each([[], [output, { ...output, value: 200 }], [{ ...output, value: 1.2 }]])(
   'rejects inconsistent outputs %#',
   async (...outputs) => {
     responses[path + '/utxo'] = outputs;
-    await expect(readActivity(address)).rejects.toMatchObject({ status: 503 });
+    await expect(readActivity(wallet)).rejects.toMatchObject({ status: 503 });
   },
 );
 
 it('does not convert an outage into an empty wallet', async () => {
   delete responses[path];
-  await expect(readActivity(address)).rejects.toMatchObject({ status: 503 });
+  await expect(readActivity(wallet)).rejects.toMatchObject({ status: 503 });
+});
+
+it('never sends addresses to an explorer on the wrong chain', async () => {
+  vi.stubEnv('MAINNET_ESPLORA_URL', base);
+  await expect(
+    readActivity({ network: 'mainnet', first_receive_address: 'bc1qexample' }),
+  ).rejects.toMatchObject({ status: 503 });
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(fetch).toHaveBeenCalledWith(
+    base + '/block-height/0',
+    expect.anything(),
+  );
+});
+it('does not fall back to a testnet endpoint on mainnet', async () => {
+  vi.stubEnv('MAINNET_ESPLORA_URL', undefined);
+  await expect(
+    readActivity({ network: 'mainnet', first_receive_address: 'bc1qexample' }),
+  ).rejects.toMatchObject({ status: 503 });
+  expect(fetch).not.toHaveBeenCalled();
 });

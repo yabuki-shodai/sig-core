@@ -1,3 +1,4 @@
+import { config } from "@/configs/config";
 import Link from "next/link";
 import { redirect, unstable_rethrow } from "next/navigation";
 import { backendClient } from "@/clients/backend-client";
@@ -48,7 +49,7 @@ async function load(token: string, wallet: Wallet, after?: string): Promise<Acti
     if (!response.ok) return null;
     const data: Activity = await response.json();
     if (
-      data.network !== "testnet" ||
+      data.network !== config.bitcoinNetwork ||
       data.address !== wallet.address ||
       !Number.isFinite(Date.parse(data.checked_at)) ||
       ![data.confirmed_sats, data.pending_sats, data.total_sats].every(Number.isSafeInteger) ||
@@ -106,7 +107,7 @@ export default async function WalletActivity({
       {!data ? (
         <ErrorState
           title="入出金情報を取得できません"
-          message="Testnet の照会先設定と接続状況を確認し、再読み込みしてください。"
+          message="Bitcoin の照会先設定と接続状況を確認し、再読み込みしてください。"
         />
       ) : history ? (
         <>

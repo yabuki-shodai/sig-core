@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { testnetAddress } from 'bitcoin';
+import { multisigAddress } from 'bitcoin';
 import { deriveWalletKeys } from '../../signer-server/src/blockchain/bitcoin/keys.js';
 import { AppModule } from '../src/app.module.js';
 
@@ -22,7 +22,7 @@ const b = { id: 'signer-b', ...fixture(2).keyInfo };
 const expected =
   'tb1q6pwz3zlj3gx57yxqufuvxg277ftw8qenplzh6cvt6kscsxk6vp9sxlt4gt';
 
-describe('testnet wallet registration', () => {
+describe('Bitcoin wallet registration', () => {
   let app: INestApplication;
   let second: unknown;
   let status: number;
@@ -40,6 +40,8 @@ describe('testnet wallet registration', () => {
     calls = 0;
     status = 200;
     for (const [name, value] of Object.entries({
+      BITCOIN_NETWORK: 'testnet',
+      MAINNET_WALLET_DB_PATH: ':memory:',
       WALLET_DB_PATH: ':memory:',
       SIGNER_A_URL: 'https://a.invalid/dev',
       SIGNER_B_URL: 'https://b.invalid/dev',
@@ -119,7 +121,11 @@ describe('testnet wallet registration', () => {
       ['/address/' + expected + '/txs']: [],
     };
     vi.stubGlobal('fetch', async (url: string) =>
-      Response.json(responses[new URL(url).pathname]),
+      url.endsWith('/block-height/0')
+        ? new Response(
+            '000000000933ea01ad0ee984209779baaec3ced90fa3f408719526f8d77f4943',
+          )
+        : Response.json(responses[new URL(url).pathname]),
     );
     const result = await activity('reader')
       .expect(200)
@@ -132,9 +138,98 @@ describe('testnet wallet registration', () => {
     });
   });
 
+  it('registers and reads a mainnet wallet and queries only the mainnet explorer', async () => {
+    vi.stubEnv('BITCOIN_NETWORK', 'mainnet');
+    const mainA = {
+      id: a.id,
+      ...deriveWalletKeys(Buffer.alloc(32, 1), 'mainnet').keyInfo,
+    };
+    const mainB = {
+      id: b.id,
+      ...deriveWalletKeys(Buffer.alloc(32, 2), 'mainnet').keyInfo,
+    };
+    vi.stubEnv('SIGNER_A_XPUB', mainA.account_extended_public_key);
+    vi.stubEnv('SIGNER_B_XPUB', mainB.account_extended_public_key);
+    vi.stubEnv('MAINNET_ESPLORA_URL', 'https://main.invalid/api');
+    await post().set('X-Bitcoin-Network', 'testnet').expect(409);
+    await post().expect(409);
+    expect(calls).toBe(0);
+    const register = () => post().set('X-Bitcoin-Network', 'mainnet');
+    await register().expect(409);
+    vi.stubGlobal('fetch', async (req: Request) =>
+      Response.json(req.url.includes('a.invalid') ? mainA : mainB),
+    );
+    const { body: wallet } = await register().expect(201);
+    await register().expect(200, wallet);
+    expect(wallet.network).toBe('mainnet');
+    const address = wallet.first_receive_address;
+    expect(address).toMatch(/^bc1q[a-z0-9]{58}$/);
+    expect(address).toBe(multisigAddress(mainB, mainA, 0, 0));
+    expect(() => multisigAddress(mainA, b, 0, 0)).toThrow();
+    expect(() =>
+      multisigAddress(
+        {
+          ...mainA,
+          account_extended_public_key: a.account_extended_public_key,
+        },
+        mainB,
+        0,
+        0,
+      ),
+    ).toThrow();
+    const stats = { funded_txo_sum: 0, spent_txo_sum: 0, tx_count: 0 };
+    const txid = 'a'.repeat(64);
+    const status = { confirmed: false };
+    const data: Record<string, unknown> = {
+      '/blocks/tip/height': 100,
+      ['/address/' + address]: {
+        address,
+        chain_stats: stats,
+        mempool_stats: { ...stats, funded_txo_sum: 123, tx_count: 1 },
+      },
+      ['/address/' + address + '/utxo']: [
+        { txid, status, value: 123, vout: 0 },
+      ],
+      ['/address/' + address + '/txs']: [
+        {
+          txid,
+          status,
+          vin: [{ prevout: { scriptpubkey_address: 'other', value: 150 } }],
+          vout: [{ scriptpubkey_address: address, value: 123 }],
+        },
+      ],
+    };
+    vi.stubGlobal('fetch', async (url: string) => {
+      const base = 'https://main.invalid/api';
+      if (url === base + '/block-height/0')
+        return new Response(
+          '000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f',
+        );
+      if (!url.startsWith(base)) throw new Error('Wrong explorer');
+      return Response.json(data[url.slice(base.length)]);
+    });
+    const read = (path: string) =>
+      request(app.getHttpServer())
+        .get(path)
+        .set('X-API-Key', 'test-api-key')
+        .set('Authorization', 'Bearer reader');
+    await read('/wallets').expect(200, [wallet]);
+    const result = await read('/wallets/' + wallet.id + '/activity').expect(
+      200,
+    );
+    expect(result.body).toMatchObject({
+      network: 'mainnet',
+      address,
+      total_sats: 123,
+      pending_sats: 123,
+      transactions: [{ change_sats: 123 }],
+      utxos: [{ value_sats: 123 }],
+    });
+  });
+
   it('matches the fixed address in either order and separates change', () => {
-    expect(testnetAddress(b, a, 0, 0)).toBe(expected);
-    expect(testnetAddress(a, b, 1, 0)).not.toBe(expected);
+    expect(multisigAddress(b, a, 0, 0)).toBe(expected);
+    expect(multisigAddress(a, b, 1, 0)).not.toBe(expected);
   });
 
   it('registers exactly once and reads saved public fields without contacting signers', async () => {

@@ -16,7 +16,7 @@ export class GetWalletHandler {
   @Get(':id/activity')
   @Header('Cache-Control', 'no-store')
   activity(@Param('id') id: string, @Query('after') after?: string) {
-    return readActivity(this.service.get(id).first_receive_address, after);
+    return readActivity(this.service.get(id), after);
   }
 
   @Get(':id')
