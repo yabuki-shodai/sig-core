@@ -44,6 +44,8 @@ describe('AppController (e2e)', () => {
     vi.stubEnv('APPROVAL_SIGNER_A_TOKEN', 'a-token');
     vi.stubEnv('APPROVAL_SIGNER_B_TOKEN', 'b-token');
     verify.mockImplementation(async (token: string) => {
+      if (['bob', 'carol', 'dan'].includes(token))
+        return { ...approver, username: token };
       if (token !== 'user-token') throw new Error('invalid token');
       return approver;
     });
@@ -208,6 +210,99 @@ describe('AppController (e2e)', () => {
       submit(target).expect(200, saved),
     ]);
     await submit({ ...target, requested_by: 'eve' }).expect(409);
+  });
+
+  describe('承認・却下', () => {
+    const path = '/approvals/request/plan';
+    const decide = (token: string, decision: string) =>
+      request(app.getHttpServer())
+        .post(path + '/decisions')
+        .auth(token, { type: 'bearer' })
+        .send({ decision });
+
+    beforeEach(async () => {
+      await submit(target).expect(200);
+    });
+
+    it('本人の判断、未認証、権限不足、不正な判断や判断者の指定を拒否する', async () => {
+      await request(app.getHttpServer())
+        .post(path + '/decisions')
+        .send({ decision: 'approve' })
+        .expect(401);
+      await decide('wallet-token', 'approve').expect(401);
+      await decide('user-token', 'approve').expect(403);
+      await decide('user-token', 'reject').expect(403);
+      verify.mockResolvedValueOnce({
+        ...approver,
+        username: 'bob',
+        'cognito:groups': ['wallet-admin'],
+      });
+      await decide('bob', 'approve').expect(403);
+      await decide('bob', 'invalid').expect(400);
+      await request(app.getHttpServer())
+        .post(path + '/decisions')
+        .auth('bob', { type: 'bearer' })
+        .send({ decision: 'approve', username: 'carol' })
+        .expect(400);
+      expect((await get(path, 'bob')).body.decisions).toEqual([]);
+    });
+
+    it('異なる2人の承認だけで確定し、全判断を記録する', async () => {
+      const first = await decide('bob', 'approve').expect(200);
+      expect(first.body.status).toBe('pending');
+      expect(first.body.plan).not.toHaveProperty('psbt');
+      expect(first.body.plan).not.toHaveProperty('inputs');
+      await decide('bob', 'approve').expect(409);
+      await decide('bob', 'reject').expect(409);
+      const second = await decide('carol', 'approve').expect(200);
+      expect(second.body.status).toBe('approved');
+      expect(second.body.decisions).toEqual(
+        ['bob', 'carol'].map((username) => ({
+          username,
+          decision: 'approve',
+          decided_at: expect.stringMatching(/^\d{4}-.*Z$/),
+        })),
+      );
+      await decide('dan', 'reject').expect(409);
+      await get(path, 'bob').expect(200, second.body);
+      await get('/approvals', 'bob').expect(200, []);
+    });
+
+    it('1人の却下で即時に確定し、その後は承認できない', async () => {
+      const result = await decide('bob', 'reject').expect(200);
+      expect(result.body.status).toBe('rejected');
+      await decide('carol', 'approve').expect(409);
+      await get(path, 'bob').expect(200, result.body);
+    });
+
+    it('差し替え前の送金案を拒否する', async () => {
+      await submit({ ...target, plan: { ...target.plan, id: 'new' } }).expect(
+        200,
+      );
+      await decide('bob', 'approve').expect(404);
+      expect(
+        (await get('/approvals/request/new', 'bob')).body.decisions,
+      ).toEqual([]);
+    });
+
+    it('競合した承認と却下のうち先に確定した一方だけが残る', async () => {
+      await decide('bob', 'approve').expect(200);
+      const results = await Promise.all([
+        decide('carol', 'approve'),
+        decide('dan', 'reject'),
+      ]);
+      expect(
+        results.map((result) => result.status).sort((a, b) => a - b),
+      ).toEqual([200, 409]);
+      const final = await get(path, 'bob').expect(200);
+      expect(final.body).toEqual(
+        results.find((result) => result.status === 200)?.body,
+      );
+      expect(final.body.decisions).toHaveLength(2);
+      expect(final.body.status).toBe(
+        results[0].status === 200 ? 'approved' : 'rejected',
+      );
+    });
   });
 
   afterEach(async () => {

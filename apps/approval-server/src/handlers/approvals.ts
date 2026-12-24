@@ -1,5 +1,17 @@
-import { Controller, Get, Header, Inject, Param } from '@nestjs/common';
-import type { ApprovalRecord } from 'types';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  Header,
+  HttpCode,
+  Inject,
+  Param,
+  Post,
+} from '@nestjs/common';
+import { CurrentUsername } from '../auth/auth.guard.js';
+import { approvalStatus } from '../services/approval-status.js';
+import type { ApprovalRecord, ApprovalDecision } from 'types';
 import { ApprovalRepository } from '../repositories/approval-repository.js';
 
 function publicRecord({ plan, ...record }: ApprovalRecord) {
@@ -26,5 +38,34 @@ export class Approvals {
     @Param('planId') planId: string,
   ) {
     return publicRecord(this.repository.get(requestId, planId));
+  }
+
+  @Post(':requestId/:planId/decisions')
+  @Header('Cache-Control', 'no-store')
+  @HttpCode(200)
+  decide(
+    @Param('requestId') requestId: string,
+    @Param('planId') planId: string,
+    @CurrentUsername() username: string,
+    @Body() body: Pick<ApprovalDecision, 'decision'>,
+  ) {
+    if (
+      !body ||
+      Object.keys(body).length !== 1 ||
+      (body.decision !== 'approve' && body.decision !== 'reject')
+    )
+      throw new BadRequestException();
+    const entry = {
+      username,
+      decision: body.decision,
+      decided_at: new Date().toISOString(),
+    };
+    const updated = this.repository.decide(
+      requestId,
+      planId,
+      entry,
+      (current) => approvalStatus(current, entry),
+    );
+    return publicRecord(updated);
   }
 }
