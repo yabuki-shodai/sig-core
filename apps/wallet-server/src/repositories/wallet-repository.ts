@@ -222,6 +222,29 @@ export class WalletRepository implements OnModuleDestroy {
     }
   }
 
+  recordBroadcast(
+    walletId: string,
+    requestId: string,
+    planId: string,
+    from: 'broadcasting' | 'broadcast_unknown',
+  ) {
+    const db = this.db;
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      this.updateStatus(walletId, requestId, from, 'broadcast');
+      const result = db.prepare(`
+        UPDATE transfer_transactions SET broadcast_at=?
+        WHERE plan_id=? AND broadcast_at IS NULL
+          AND plan_id=(SELECT id FROM transfer_plans WHERE request_id=?)
+      `).run(new Date().toISOString(), planId, requestId);
+      if (!result.changes) throw new ConflictException('Missing broadcast transaction');
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
   getTransferPlan(walletId: string, requestId: string): TransferPlan | null {
     const row = this.db
       .prepare(

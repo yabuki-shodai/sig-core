@@ -564,7 +564,7 @@ describe('Bitcoin wallet registration', () => {
       }
     });
 
-    it('承認再照合後に不足分だけ署名を取得し、重複・誤署名・並行操作を処理する', async () => {
+    async function approvedTransfer() {
       const url = base + '/' + requestId;
       const sign = (role = 'admin', network = 'testnet') =>
         prepare(role, url + '/sign').set('X-Bitcoin-Network', network);
@@ -619,6 +619,12 @@ describe('Bitcoin wallet registration', () => {
       await prepare('admin', url + '/submit').set('X-Bitcoin-Network', 'testnet').expect(200);
       await sign().expect(409);
       await prepare('admin', url + '/sync').set('X-Bitcoin-Network', 'testnet').expect(200);
+      return { url, sign, plan, approve, target, signedA, signedB, signerA, signerB };
+    }
+
+    it('承認再照合後に不足分だけ署名を取得し、重複・誤署名・並行操作を処理する', async () => {
+      const { url, sign, plan, approve, target, signedA, signedB, signerA, signerB } =
+        await approvedTransfer();
       approve.mockReturnValueOnce(new Response(null, { status: 503 }));
       await sign().expect(503);
       approve.mockReturnValueOnce(Response.json({ ...target, status: 'pending', decisions: [] }));
@@ -686,6 +692,69 @@ describe('Bitcoin wallet registration', () => {
         db.close();
       }
     });
+
+    it.each(['broadcast', 'broadcast_unknown', 'failed'])(
+      '確定取引だけを一度送信し、結果が %s でも入力を保持する',
+      async (expectedStatus) => {
+        const { url, sign, approve, target, signedB } = await approvedTransfer();
+        const broadcast = (role = 'admin', network = 'testnet') =>
+          prepare(role, url + '/broadcast').set('X-Bitcoin-Network', network);
+        await broadcast().expect(409);
+        const { body: signed } = await sign().expect(200);
+        const send = vi.fn(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          if (expectedStatus === 'broadcast_unknown') throw new Error('response lost');
+          if (expectedStatus === 'failed') return new Response('TX decode failed', { status: 400 });
+          return new Response(signed.txid);
+        });
+        const db = new DatabaseSync(path);
+        try {
+          const stored = db.prepare('SELECT raw_tx FROM transfer_transactions').get();
+          vi.stubGlobal('fetch', async (endpoint: string, init: RequestInit) => {
+            if (endpoint.startsWith('https://approval.invalid/')) return approve();
+            expect(endpoint).toBe('https://explorer.invalid/tx');
+            expect(init.method).toBe('POST');
+            expect(init.body).toBe(stored?.raw_tx);
+            return send();
+          });
+          if (expectedStatus === 'broadcast') {
+            await broadcast('reader').expect(403);
+            await broadcast('admin', 'mainnet').expect(409);
+            await broadcast().send({ raw_tx: '00' }).expect(400);
+            approve.mockReturnValueOnce(Response.json({ ...target, status: 'pending', decisions: [] }));
+            await broadcast().expect(409);
+            vi.stubEnv('TESTNET_ESPLORA_URL', undefined);
+            await broadcast().expect(503);
+            vi.stubEnv('TESTNET_ESPLORA_URL', 'https://explorer.invalid');
+            const replace = db.prepare("UPDATE transfer_signatures SET response=? WHERE slot='B'");
+            replace.run(null);
+            await broadcast().expect(409);
+            replace.run(JSON.stringify(signedB));
+            db.exec("UPDATE transfer_transactions SET raw_tx='00'");
+            await broadcast().expect(409);
+            db.prepare('UPDATE transfer_transactions SET raw_tx=?').run(stored!.raw_tx);
+            db.prepare('UPDATE transfer_transactions SET txid=?').run('f'.repeat(64));
+            await broadcast().expect(409);
+            db.prepare('UPDATE transfer_transactions SET txid=?').run(signed.txid);
+            expect(send).not.toHaveBeenCalled();
+          }
+          const responses = await Promise.all([broadcast(), broadcast()]);
+          expect(responses.map((r) => r.status).sort((x, y) => x - y)).toEqual([200, 409]);
+          const result = responses.find((r) => r.status === 200)!;
+          expect(result.body).toMatchObject({
+            status: expectedStatus, txid: signed.txid, confirmations: 0,
+            broadcast_at: expectedStatus === 'broadcast' ? expect.any(String) : null,
+          });
+          expect(result.body).not.toHaveProperty('raw_tx');
+          await read(url, 'reader').expect(200, result.body);
+          await broadcast().expect(409);
+          expect(send).toHaveBeenCalledTimes(1);
+          expect(db.prepare('SELECT * FROM reserved_inputs').all()).toHaveLength(1);
+        } finally {
+          db.close();
+        }
+      },
+    );
 
     it('管理者と閲覧者が作成前後の申請詳細と一覧を確認できる', async () => {
       const url = base + '/' + requestId;

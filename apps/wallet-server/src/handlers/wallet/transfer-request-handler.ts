@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Get,
@@ -79,6 +80,20 @@ export class TransferRequestHandler {
     @Headers('x-bitcoin-network') network: string | undefined,
   ) {
     return this.service.sign(id, requestId, network);
+  }
+
+  @Post(':requestId/broadcast')
+  @Roles('wallet-admin')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  broadcast(
+    @Param('id') id: string,
+    @Param('requestId') requestId: string,
+    @Headers('x-bitcoin-network') network: string | undefined,
+    @Body() body: unknown,
+  ) {
+    if (body !== undefined) throw new BadRequestException('Unexpected body');
+    return this.service.broadcast(id, requestId, network);
   }
 
   @Post()

@@ -1,7 +1,8 @@
+import { EsploraClient } from '../clients/esplora-client.ts';
 import { ApprovalClient } from '../clients/approval-client.ts';
 import { apiError } from '../errors/api-error.ts';
 import { BadRequestException, ConflictException, Inject, Injectable } from '@nestjs/common';
-import { buildPsbt, isRecipientAddress, outputScript } from 'bitcoin';
+import { buildPsbt, finalizeTransaction, isRecipientAddress, outputScript } from 'bitcoin';
 import { randomUUID } from 'node:crypto';
 import { selectCoins } from './coin-selection.ts';
 import { CollectSignatures } from './collect-signatures.ts';
@@ -14,6 +15,7 @@ import { WalletAddresses } from './wallet-addresses.ts';
 @Injectable()
 export class TransferRequests {
   constructor(
+    @Inject(EsploraClient) private readonly esplora: EsploraClient,
     @Inject(CollectSignatures) private readonly signatures: CollectSignatures,
     @Inject(ApprovalClient) private readonly approvals: ApprovalClient,
     @Inject(GetWallet) private readonly getWallet: GetWallet,
@@ -83,6 +85,41 @@ export class TransferRequests {
       target: approvalTarget(request),
       signers: { A: a, B: b },
     });
+    return this.detail(id, requestId);
+  }
+
+  async broadcast(id: string, requestId: string, network: string | undefined) {
+    const request = this.detail(id, requestId);
+    if (request.network !== network) throw apiError('NETWORK_MISMATCH');
+    if (request.status !== 'signed') throw new ConflictException();
+    const target = approvalTarget(request);
+    const approval = await this.approvals.get(target);
+    if (approval.status !== 'approved') throw new ConflictException();
+
+    const { a, b } = this.repository.get(id);
+    const signatures = this.repository.getSignatures(target.plan.id);
+    const saved = this.repository.getTransaction(target.plan.id);
+    if (!saved) throw new ConflictException();
+    let verified: { txid: string; raw_tx: string };
+    try {
+      verified = finalizeTransaction({ target, signers: { A: a, B: b } }, signatures);
+    } catch {
+      throw new ConflictException('Invalid signed transaction');
+    }
+    if (verified.txid !== saved.txid || verified.raw_tx !== saved.raw_tx)
+      throw new ConflictException('Transaction mismatch');
+
+    this.esplora.assertBroadcastConfigured(request.network);
+    // 送信権を確保した後に停止した場合は、再送せず保存済みの txid を照会する。
+    this.repository.transitionTransfer(id, requestId, 'signed', 'broadcasting');
+    const result = await this.esplora.broadcast(request.network, saved);
+    if (result === 'accepted') {
+      this.repository.recordBroadcast(id, requestId, target.plan.id, 'broadcasting');
+    } else {
+      this.repository.transitionTransfer(
+        id, requestId, 'broadcasting', result === 'rejected' ? 'failed' : 'broadcast_unknown',
+      );
+    }
     return this.detail(id, requestId);
   }
 
