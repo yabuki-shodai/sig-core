@@ -1,126 +1,72 @@
-<p align="center">
-  <a href="http://nestjs.com/" target="blank"><img src="https://nestjs.com/img/logo-small.svg" width="120" alt="Nest Logo" /></a>
-</p>
+# 送金承認 API
 
-[circleci-image]: https://img.shields.io/circleci/build/github/nestjs/nest/master?token=abc123def456
-[circleci-url]: https://circleci.com/gh/nestjs/nest
+wallet-server から送金案を受け付け、承認者の判断を SQLite に記録する。申請者本人は判断できない。異なる 2 人の承認で確定し、1 人の却下で終了する。詳細は[業務承認の設計](../../docs/architecture/bitcoin-2-of-2.md#業務承認)を参照する。
 
-  <p align="center">A progressive <a href="http://nodejs.org" target="_blank">Node.js</a> framework for building efficient and scalable server-side applications.</p>
-    <p align="center">
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/v/@nestjs/core.svg" alt="NPM Version" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/l/@nestjs/core.svg" alt="Package License" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/dm/@nestjs/common.svg" alt="NPM Downloads" /></a>
-<a href="https://circleci.com/gh/nestjs/nest" target="_blank"><img src="https://img.shields.io/circleci/build/github/nestjs/nest/master" alt="CircleCI" /></a>
-<a href="https://discord.gg/G7Qnnhy" target="_blank"><img src="https://img.shields.io/badge/discord-online-brightgreen.svg" alt="Discord"/></a>
-<a href="https://opencollective.com/nest#backer" target="_blank"><img src="https://opencollective.com/nest/backers/badge.svg" alt="Backers on Open Collective" /></a>
-<a href="https://opencollective.com/nest#sponsor" target="_blank"><img src="https://opencollective.com/nest/sponsors/badge.svg" alt="Sponsors on Open Collective" /></a>
-  <a href="https://paypal.me/kamilmysliwiec" target="_blank"><img src="https://img.shields.io/badge/Donate-PayPal-ff3f59.svg" alt="Donate us"/></a>
-    <a href="https://opencollective.com/nest#sponsor"  target="_blank"><img src="https://img.shields.io/badge/Support%20us-Open%20Collective-41B883.svg" alt="Support us"></a>
-  <a href="https://twitter.com/nestframework" target="_blank"><img src="https://img.shields.io/twitter/follow/nestframework.svg?style=social&label=Follow" alt="Follow us on Twitter"></a>
-</p>
-  <!--[![Backers on Open Collective](https://opencollective.com/nest/backers/badge.svg)](https://opencollective.com/nest#backer)
-  [![Sponsors on Open Collective](https://opencollective.com/nest/sponsors/badge.svg)](https://opencollective.com/nest#sponsor)-->
+## ローカル設定
 
-## Description
+WSL で Node.js 24 と pnpm を使用する。以下は Testnet 用のポート割り当て。開発環境を外部に公開しない。
 
-[Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
+| サービス | ポート | 接続先 |
+| --- | --- | --- |
+| wallet-admin | 3001 | wallet-server（3000） |
+| wallet-server | 3000 | approval-server（3101） |
+| approval-admin | 3100 | approval-server（3101）と Cognito |
+| approval-server | 3101 | Cognito とローカルの承認 DB |
 
-## Project setup
+`apps/approval-server/.env` を新規環境で用意する。空欄は利用環境の設定から補う。ファイルは所有者だけが読めるようにし、リポジトリや作業ログに値を残さない。
 
-```bash
-$ pnpm install
+```dotenv
+PORT=3101
+BITCOIN_NETWORK=testnet
+APPROVAL_DB_PATH=approval-testnet.sqlite
+COGNITO_USER_POOL_ID=
+COGNITO_CLIENT_ID=
+APPROVAL_WALLET_TOKEN=
+APPROVAL_SIGNER_A_TOKEN=
+APPROVAL_SIGNER_B_TOKEN=
 ```
 
-## Compile and run the project
+- `PORT` 未指定時は 3000 で wallet-server と競合する。`APPROVAL_DB_PATH` は起動ディレクトリ基準で、既定は `approval.sqlite`。既存環境では元の DB を指定する。ネットワーク別に DB を分け、wallet-admin、wallet-server、approval-server、Signer A・B の `BITCOIN_NETWORK` を一致させる。
+- `COGNITO_USER_POOL_ID` は [wallet-server](../wallet-server/COGNITO.md) と共通にする。`COGNITO_CLIENT_ID` は [approval-admin](../approval-admin/README.md) と同じ承認専用の公開クライアントを指定する。wallet-server のクライアントとは分ける。承認担当者を `approver` グループに追加する。
+- 承認画面では認可コードフローと PKCE を使う。コールバックは `http://localhost:3100/callback`、サインアウト先は `http://localhost:3100/`。承認 API は Cognito のアクセストークンを検証する。
+
+## サービス間の認証
+
+呼び出し元ごとに異なる、空白を含まない秘密のトークンを用意する。各行の保管先に対応する approval-server の設定値と同じトークンを保管し、他の行と共有しない。複数サービスに一致するトークンは拒否される。ブラウザや管理画面には配布しない。
+
+| 呼び出し元 | トークンの保管先 | approval-server の設定 | 許可する操作 |
+| --- | --- | --- | --- |
+| wallet-server | `APPROVAL_WALLET_TOKEN` | `APPROVAL_WALLET_TOKEN` | 提出、照会 |
+| Signer A | A 専用の SSM Parameter Store `SecureString` | `APPROVAL_SIGNER_A_TOKEN` | 照会のみ |
+| Signer B | B 専用の SSM Parameter Store `SecureString` | `APPROVAL_SIGNER_B_TOKEN` | 照会のみ |
+
+Signer の環境変数 `APPROVAL_TOKEN_PARAMETER_ARN` には、自分専用のパラメータの ARN を設定する。トークン本体は Signer の環境変数に入れない。[署名関数の実行ロール](../../infra/signer-server/modules/signer/lambda.tf)に対象の ARN への `ssm:GetParameter` を許可する。[SSM クライアント](../signer-server/src/clients/ssm-client.ts)が実行時に復号を指定して取得し、返された ARN と型、値を検証する。
+
+内部 API は `POST /internal/approvals` で提出し、`GET /internal/approvals/:requestId/:planId` で照会する。各呼び出し元は自分のトークンを Bearer 認証で渡す。
+
+[wallet-server の設定例](../wallet-server/.env.example)と approval-admin の `APPROVAL_API_ORIGIN` はローカルでは `http://localhost:3101` に設定する。Signer の `APPROVAL_API_ORIGIN` は各実行環境から到達できる同一の承認 API の HTTPS オリジンを指定する。Signer は HTTP を受け付けない。いずれもパスや認証情報を含めない。
+
+## 起動と確認
+
+リポジトリのルートで実行する。`approval-server` の起動スクリプトでは `.env` を自動で読み込まないため、ビルド後に読み込むファイルを明示する。
 
 ```bash
-# development
-$ pnpm run start
-
-# watch mode
-$ pnpm run start:dev
-
-# production mode
-$ pnpm run start:prod
+pnpm install --frozen-lockfile
+pnpm --filter approval-server build
+pnpm --filter approval-server exec node --env-file=.env dist/main.js
 ```
 
-## Run tests
+別の端末で `pnpm --filter approval-admin dev -p 3100` を実行する。[ウォレット側の起動手順](../wallet-admin/README.md)に従い、wallet-server と wallet-admin も起動する。
+
+1. 試験用の承認者でログインし、`GET /session` で検証されたユーザー名と承認待ち一覧を確認する。
+2. 管理者が試験用の送金案を承認依頼し、承認画面で同じ申請 ID、案 ID、送金先、金額、手数料を照合する。
+3. 申請者以外の承認者が判断し、管理者が送金申請の詳細で「承認結果を同期」を実行する。1 人目の承認では承認待ち、2 人目の承認で承認済みになることを確認する。却下は別の試験用申請で確認する。
+
+自動テストと静的検査はリポジトリのルートで実行する。
 
 ```bash
-# unit tests
-$ pnpm run test
-
-# e2e tests
-$ pnpm run test:e2e
-
-# test coverage
-$ pnpm run test:cov
+pnpm --filter approval-server test
+pnpm --filter approval-server test:e2e
+pnpm --filter approval-server exec tsc --noEmit
+pnpm --filter approval-server lint
 ```
-
-## Deployment
-
-When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
-
-If you are looking for a cloud-based platform to deploy your NestJS application, check out [Mau](https://mau.nestjs.com), our official platform for deploying NestJS applications on AWS. Mau makes deployment straightforward and fast, requiring just a few simple steps:
-
-```bash
-$ pnpm install -g @nestjs/mau
-$ mau deploy
-```
-
-With Mau, you can deploy your application in just a few clicks, allowing you to focus on building features rather than managing infrastructure.
-
-## Observability
-
-In production applications, observability is essential for understanding how your system behaves, detecting issues early, and maintaining reliable performance.
-
-[NestJS Observe](https://observe.nestjs.com) automatically instruments your NestJS application, giving you deep visibility into your system with minimal setup:
-
-- **Distributed tracing:** Follow requests across services and understand how they flow through your system.
-- **Waterfall analysis:** Visualize request execution and identify slow operations, bottlenecks, and unexpected delays.
-- **Performance analysis:** Analyze application performance in real time and quickly pinpoint areas that need optimization.
-- **Metrics:** Track key application and infrastructure metrics to understand system health and performance trends.
-- **Logging:** Centralize and correlate logs with traces and other telemetry to make debugging easier.
-- **Error tracking:** Detect errors quickly and investigate their root causes with the surrounding context.
-- **SLA monitoring:** Track service-level objectives and identify when your application is approaching or exceeding defined thresholds.
-- **Alarms and alerts:** Set up alerts for critical errors, performance degradation, SLA violations, and other anomalies so your team can react quickly.
-
-This project is already instrumented. To connect it, run this and approve the code it prints at [observe.nestjs.com/link](https://observe.nestjs.com/link) - signing up for free if you have no account:
-
-```bash
-$ npx @nestjs/observe link
-```
-
-It writes the app key and secret into `.env` and makes every `nest start` script (`start`, `start:dev`, `start:debug`) load it. In production, set `OBSERVE_APP_KEY` and `OBSERVE_APP_SECRET` in the environment instead.
-
-Or do it by hand: create an application and an API key at [observe.nestjs.com](https://observe.nestjs.com), and set the pair as `OBSERVE_APP_KEY` and `OBSERVE_APP_SECRET` in the environment the app runs in.
-
-The free plan needs no payment details and covers 300,000 events a month. You can also browse the [live demo](https://www.observe-demo.nestjs.com/dashboard) first - the whole dashboard over a busy service's data, with nothing to install.
-
-## Resources
-
-Check out a few resources that may come in handy when working with NestJS:
-
-- Visit the [NestJS Documentation](https://docs.nestjs.com) to learn more about the framework.
-- For questions and support, please visit our [Discord channel](https://discord.gg/G7Qnnhy).
-- To dive deeper and get more hands-on experience, check out our official video [courses](https://courses.nestjs.com/).
-- Deploy your application to AWS with the help of [NestJS Mau](https://mau.nestjs.com) in just a few clicks.
-- Auto-instrument your application with [NestJS Observe](https://observe.nestjs.com). Distributed tracing, metrics, and logging made easy. Error tracking and performance monitoring for your NestJS applications.
-- Visualize your application graph and interact with the NestJS application in real-time using [NestJS Devtools](https://devtools.nestjs.com).
-- Need help with your project (part-time to full-time)? Check out our official [enterprise support](https://enterprise.nestjs.com).
-- To stay in the loop and get updates, follow us on [X](https://x.com/nestframework) and [LinkedIn](https://linkedin.com/company/nestjs).
-- Looking for a job, or have a job to offer? Check out our official [Jobs board](https://jobs.nestjs.com).
-
-## Support
-
-Nest is an MIT-licensed open source project. It can grow thanks to the sponsors and support by the amazing backers. If you'd like to join them, please [read more here](https://docs.nestjs.com/support).
-
-## Stay in touch
-
-- Author - [Kamil Myśliwiec](https://twitter.com/kammysliwiec)
-- Website - [https://nestjs.com](https://nestjs.com/)
-- Twitter - [@nestframework](https://twitter.com/nestframework)
-
-## License
-
-Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
