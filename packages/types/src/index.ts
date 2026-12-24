@@ -7,3 +7,4 @@ export type {
   ApprovalDecision,
   ApprovalRecord,
 } from "./approval.ts";
+export type { SigningRequest, SigningResponse } from "./signing.ts";
