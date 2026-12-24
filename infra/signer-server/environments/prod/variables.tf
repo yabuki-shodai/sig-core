@@ -12,6 +12,15 @@ variable "signers" {
   description = "Configuration for each signer workspace in this environment."
   type = map(object({
     stage_name = optional(string)
+    signing = optional(object({
+      wallet_id                    = string
+      peer_signer_id               = string
+      peer_account_public_key      = string
+      esplora_url                  = string
+      approval_api_origin          = string
+      approval_token_parameter_arn = string
+      allowed_caller_arn           = string
+    }))
     custom_domain = optional(object({
       domain_name     = string
       certificate_arn = optional(string)

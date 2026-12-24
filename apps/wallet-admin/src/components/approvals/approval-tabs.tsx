@@ -3,42 +3,22 @@
 import { useState, type KeyboardEvent } from "react";
 import { DataTable, StatusBadge } from "@/components/common";
 
-const pending = [
-  {
-    id: "demo-approval-02",
-    requestedAt: "2026/12/18 10:45",
-    requester: "demo-operator",
-    address: "demo-address-0002",
-    amount: "0.00500000",
-    status: "承認待ち",
-  },
-] as const;
+import Link from "next/link";
+import { transferStatuses, type TransferRequest } from "@/dto/transfer-request";
+import { formatBtc } from "@/utils/bitcoin";
+import { japanTime } from "@/utils/date-time";
 
-const history = [
-  {
-    id: "demo-approval-01",
-    processedAt: "2026/12/18 10:39",
-    requester: "demo-operator",
-    approver: "demo-admin",
-    amount: "0.01000000",
-    result: "承認済み",
-  },
-] as const;
-
-const statusTone = {
-  承認待ち: "warning",
-  承認済み: "success",
-  却下: "danger",
-  取消済み: "neutral",
-  期限切れ: "neutral",
-} as const;
+type Row = Pick<
+  TransferRequest,
+  "id" | "status" | "requested_by" | "created_at" | "amount_sats" | "destination"
+>;
 
 const tabs = [
   { id: "pending", label: "承認待ち" },
   { id: "history", label: "承認履歴" },
 ] as const;
 
-export default function ApprovalTabs() {
+export default function ApprovalTabs({ rows }: { rows: Row[] }) {
   const [selected, setSelected] = useState(0);
 
   function navigate(event: KeyboardEvent<HTMLButtonElement>, index: number) {
@@ -85,64 +65,64 @@ export default function ApprovalTabs() {
         ))}
       </div>
 
-      <div
-        id="approval-panel-pending"
-        role="tabpanel"
-        aria-labelledby="approval-tab-pending"
-        hidden={selected !== 0}
-        tabIndex={0}
-      >
-        <DataTable
-          label="承認待ち"
-          rows={pending}
-          columns={[
-            { key: "requestedAt", label: "申請日時", value: (row) => row.requestedAt },
-            { key: "requester", label: "申請者", value: (row) => row.requester },
-            {
-              key: "address",
-              label: "送金先",
-              value: (row) => row.address,
-              render: (row) => <code>{row.address}</code>,
-            },
-            { key: "amount", label: "金額（BTC）", align: "right", value: (row) => row.amount },
-            {
-              key: "status",
-              label: "承認状況",
-              value: (row) => row.status,
-              render: (row) => (
-                <StatusBadge tone={statusTone[row.status]}>{row.status}</StatusBadge>
-              ),
-            },
-          ]}
-        />
-      </div>
-
-      <div
-        id="approval-panel-history"
-        role="tabpanel"
-        aria-labelledby="approval-tab-history"
-        hidden={selected !== 1}
-        tabIndex={0}
-      >
-        <DataTable
-          label="承認履歴"
-          rows={history}
-          columns={[
-            { key: "processedAt", label: "処理日時", value: (row) => row.processedAt },
-            { key: "requester", label: "申請者", value: (row) => row.requester },
-            { key: "approver", label: "承認者", value: (row) => row.approver },
-            { key: "amount", label: "金額（BTC）", align: "right", value: (row) => row.amount },
-            {
-              key: "result",
-              label: "結果",
-              value: (row) => row.result,
-              render: (row) => (
-                <StatusBadge tone={statusTone[row.result]}>{row.result}</StatusBadge>
-              ),
-            },
-          ]}
-        />
-      </div>
+      {tabs.map(({ id, label }, index) => (
+        <div
+          key={id}
+          id={`approval-panel-${id}`}
+          role="tabpanel"
+          aria-labelledby={`approval-tab-${id}`}
+          hidden={selected !== index}
+          tabIndex={0}
+        >
+          <DataTable
+            label={label}
+            rows={rows.filter((row) => (row.status === "awaiting_approval") === (id === "pending"))}
+            columns={[
+              {
+                key: "date",
+                label: "申請日時（日本時間）",
+                value: (row) => row.created_at,
+                render: (row) => (
+                  <Link className="font-medium underline" href={`/transfer-requests/${row.id}`}>
+                    {japanTime.format(Date.parse(row.created_at))}
+                  </Link>
+                ),
+              },
+              { key: "requester", label: "申請者", value: (row) => row.requested_by },
+              {
+                key: "amount",
+                label: "金額（BTC）",
+                align: "right",
+                value: (row) => formatBtc(row.amount_sats),
+              },
+              {
+                key: "status",
+                label: "状態",
+                value: (row) => transferStatuses[row.status],
+                render: (row) => (
+                  <StatusBadge
+                    tone={
+                      row.status === "awaiting_approval"
+                        ? "warning"
+                        : row.status === "rejected" || row.status === "failed"
+                          ? "danger"
+                          : "neutral"
+                    }
+                  >
+                    {transferStatuses[row.status]}
+                  </StatusBadge>
+                ),
+              },
+              {
+                key: "destination",
+                label: "送金先",
+                value: (row) => row.destination,
+                render: (row) => <code>{row.destination}</code>,
+              },
+            ]}
+          />
+        </div>
+      ))}
     </section>
   );
 }

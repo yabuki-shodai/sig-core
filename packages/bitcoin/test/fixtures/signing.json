@@ -1,0 +1,89 @@
+{
+  "request": {
+    "signers": {
+      "A": {
+        "id": "signer-a",
+        "network": "testnet",
+        "master_fingerprint": "4ba43603",
+        "derivation_path": "m/48'/1'/0'/2'",
+        "account_extended_public_key": "tpubDDwf2gdFxFahr9RUtDQCuZmsx34CfdZ7RALAirwC2FGeLBzW1TDiEpqFeRdxLdZD7rfsbZHYwSaT6CLM3TAcYRw6xfRv4U6KCQt4Zuhvjkz"
+      },
+      "B": {
+        "id": "signer-b",
+        "network": "testnet",
+        "master_fingerprint": "8dfc9b34",
+        "derivation_path": "m/48'/1'/0'/2'",
+        "account_extended_public_key": "tpubDEXiq2SVhhqALktxfVFgj3C9M3T2G7xL11iezYg2LJAf245YkNyqp2K9TrvHABDCp2232k34UegU4aKEtUZNigit8EEqoLNe2JKMzMiLwYq"
+      }
+    },
+    "target": {
+      "request_id": "request-1",
+      "wallet_id": "wallet-1",
+      "requested_by": "alice",
+      "destination": "tb1qsrxz7k3sgx8lhpkvjzzp0ca9k9kvy5tzw7pj8g5mq4pe63gpjffs9fqaca",
+      "amount_sats": 3000,
+      "fee_rate_sat_vb": 1,
+      "plan": {
+        "id": "plan-1",
+        "network": "testnet",
+        "inputs": [
+          {
+            "txid": "abababababababababababababababababababababababababababababababab",
+            "vout": 0,
+            "chain": 0,
+            "address_index": 0,
+            "value_sats": 3000
+          },
+          {
+            "txid": "abababababababababababababababababababababababababababababababab",
+            "vout": 1,
+            "chain": 1,
+            "address_index": 2,
+            "value_sats": 1000
+          }
+        ],
+        "fee_sats": 290,
+        "change": {
+          "address": "tb1q6zcau5s79zfd527efvqwhar2990r6tsnhxq245mwq2c6l8kta69q6rz5s8",
+          "address_index": 3,
+          "value_sats": 710
+        },
+        "psbt": "cHNidP8BALICAAAAAqurq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urAAAAAAD/////q6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6sBAAAAAP////8CuAsAAAAAAAAiACCAzC9aMEGP+4bMkIQX46WxbMJRYneDI6KbBUOdRQGSU8YCAAAAAAAAIgAg0LHeUh4oktor2UsA6/RqKV49LhO5gKrTbgKxr57L7ooAAAAAAAEBK7gLAAAAAAAAIgAg0Fwoi/KKDU8QwOJ4wyFe8lbjgzMPxX1hi9WhiBraYEsBBUdSIQIkXdiWPSiZHmYTevu0KudTdjFMYdJ45Q4ZlNZRjqnpmCEC1f8dSqhlY9/PM1IUya1LACjnNlLdW/PoYGb0Xo6HDLpSriIGAiRd2JY9KJkeZhN6+7Qq51N2MUxh0njlDhmU1lGOqemYHEukNgMwAACAAQAAgAAAAIACAACAAAAAAAAAAAAiBgLV/x1KqGVj388zUhTJrUsAKOc2Ut1b8+hgZvRejocMuhyN/Js0MAAAgAEAAIAAAACAAgAAgAAAAAAAAAAAAAEBK+gDAAAAAAAAIgAgFfGsleMjKZDJRsnWICX158h3BtSKETFb0AfudhtiRugBBUdSIQJLKoikt73P5EDqHF8V4zbWM1be4TGC5GKy8NPA7z28GCEDoyqpM2thskYbWR0lvPJYdFByLJ2ljbFvKO8+U+WoakNSriIGAksqiKS3vc/kQOocXxXjNtYzVt7hMYLkYrLw08DvPbwYHI38mzQwAACAAQAAgAAAAIACAACAAQAAAAIAAAAiBgOjKqkza2GyRhtZHSW88lh0UHIsnaWNsW8o7z5T5ahqQxxLpDYDMAAAgAEAAIAAAACAAgAAgAEAAAACAAAAAAAA"
+      }
+    }
+  },
+  "A": {
+    "request_id": "request-1",
+    "plan_id": "plan-1",
+    "signer_id": "signer-a",
+    "signatures": [
+      {
+        "input_index": 0,
+        "public_key": "02245dd8963d28991e66137afbb42ae75376314c61d278e50e1994d6518ea9e998",
+        "signature": "3045022100eab75e05cba477c0d544c614a3dd30708a13468a9a5843850a43dc22c5887f7202203ed59f27353a1b4b8e1364aa565dc42310c17be5321222e79626b521c854dfff01"
+      },
+      {
+        "input_index": 1,
+        "public_key": "03a32aa9336b61b2461b591d25bcf2587450722c9da58db16f28ef3e53e5a86a43",
+        "signature": "3045022100b2ee36e53a5bf5ae1289cb650862070a2cc53254c51d6210fec30f238cdc1e49022012d0aea8195adfe5ac50ec47b6616ce2d81bb95e00ee3c7b25e94c7cfc1003cf01"
+      }
+    ]
+  },
+  "B": {
+    "request_id": "request-1",
+    "plan_id": "plan-1",
+    "signer_id": "signer-b",
+    "signatures": [
+      {
+        "input_index": 0,
+        "public_key": "02d5ff1d4aa86563dfcf335214c9ad4b0028e73652dd5bf3e86066f45e8e870cba",
+        "signature": "3044022079ea033c85ae29eef03c37931358735bde20b7de0bcda7477c01a45ae16f556002200778d6abecca83c1934c9c43e199c1c4185a84d149f59af68256056e5d8f928801"
+      },
+      {
+        "input_index": 1,
+        "public_key": "024b2a88a4b7bdcfe440ea1c5f15e336d63356dee13182e462b2f0d3c0ef3dbc18",
+        "signature": "3045022100efd60c3435064e2bfe9dc7c8eef87927dea2e59d6c2d5c44c7fefdfcff6dd72b02200cbdb4bd28737f655f5856998f43b2d9b1334f6dfa3f8cd3b66335506064195201"
+      }
+    ]
+  }
+}

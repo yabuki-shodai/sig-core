@@ -1,10 +1,17 @@
 "use client";
 
+import Link from "next/link";
 import { DataTable } from "@/components/common/table/data-table";
 import { EmptyState } from "@/components/common/state/empty-state";
 
 type Row = { id: string; [key: string]: string | number };
-type Column = { key: string; label: string; align?: "left" | "center" | "right"; mono?: boolean };
+type Column = {
+  key: string;
+  label: string;
+  align?: "left" | "center" | "right";
+  mono?: boolean;
+  hrefKey?: string;
+};
 
 export function ListPanel({
   title,
@@ -24,12 +31,23 @@ export function ListPanel({
         label={title}
         rows={rows ?? []}
         className={rows?.length ? undefined : "[&_tbody]:hidden"}
-        columns={columns.map(({ key, label, align, mono }) => ({
+        columns={columns.map(({ key, label, align, mono, hrefKey }) => ({
           key,
           label,
           align,
           value: (row) => row[key],
-          render: mono ? (row) => <code>{row[key]}</code> : undefined,
+          render: hrefKey
+            ? (row) =>
+                row[hrefKey] ? (
+                  <Link href={String(row[hrefKey])} className="font-medium underline">
+                    {row[key]}
+                  </Link>
+                ) : (
+                  row[key]
+                )
+            : mono
+              ? (row) => <code>{row[key]}</code>
+              : undefined,
         }))}
       />
       {rows?.length === 0 && emptyState}

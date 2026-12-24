@@ -24,6 +24,7 @@ module "signer" {
   environment        = "dev"
   stage_name         = coalesce(local.signer.stage_name, "dev")
   custom_domain      = local.signer.custom_domain
+  signing            = local.signer.signing
   bitcoin_network    = var.bitcoin_network
   existing           = local.signer.existing
   artifact_directory = "${path.root}/../../../../apps/signer-server/dist/lambda"
@@ -43,4 +44,8 @@ output "wallet_create_invoke_arn" {
 
 output "wallet_key_info_invoke_arn" {
   value = module.signer.wallet_key_info_invoke_arn
+}
+
+output "wallet_sign_invoke_arn" {
+  value = module.signer.wallet_sign_invoke_arn
 }

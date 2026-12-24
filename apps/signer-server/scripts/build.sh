@@ -3,6 +3,7 @@ set -eu
 
 tsc --noEmit
 set -- \
+  wallet-sign=src/handlers/wallet/sign-handler.ts \
   wallet-create=src/handlers/wallet/create-handler.ts \
   wallet-key-info=src/handlers/wallet/key-info-handler.ts \
   wallet-get=src/handlers/wallet/get-handler.ts

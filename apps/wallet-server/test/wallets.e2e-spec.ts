@@ -1,3 +1,4 @@
+import { EsploraClient } from '../src/clients/esplora-client.ts';
 import { CognitoClient } from '../src/clients/cognito-client.ts';
 import { CognitoJwtVerifier } from 'aws-jwt-verify';
 import type { INestApplication } from '@nestjs/common';
@@ -88,12 +89,16 @@ describe('Bitcoin wallet registration', () => {
         };
       },
     } as unknown as ReturnType<typeof CognitoJwtVerifier.create>);
+    await startApp();
+  });
+
+  async function startApp() {
     const module = await Test.createTestingModule({
       imports: [AppModule],
     }).compile();
     app = module.createNestApplication();
     await app.init();
-  });
+  }
 
   afterEach(async () => {
     await app.close();
@@ -386,6 +391,708 @@ describe('Bitcoin wallet registration', () => {
       db.close();
     }
     expect(calls).toBe(2);
+  });
+
+  describe('送金案の作成と申請詳細', () => {
+    let path: string;
+    let base: string;
+    let requestId: string;
+    let broadcastSpy: ReturnType<typeof vi.spyOn>;
+    const prepare = (role = 'admin', url = base + '/' + requestId + '/prepare') =>
+      request(app.getHttpServer())
+        .post(url)
+        .set('X-API-Key', 'test-api-key')
+        .set('Authorization', 'Bearer ' + role);
+
+    beforeEach(async () => {
+      broadcastSpy = vi.spyOn(EsploraClient.prototype, 'broadcast');
+      dbDir = mkdtempSync(join(tmpdir(), 'sig-transfer-'));
+      path = join(dbDir, 'wallet.sqlite');
+      vi.stubEnv('WALLET_DB_PATH', path);
+      const { body: wallet } = await post().expect(201);
+      base = '/wallets/' + wallet.id + '/transfer-requests';
+      const { body } = await request(app.getHttpServer())
+        .post(base)
+        .set('X-API-Key', 'test-api-key')
+        .set('Authorization', 'Bearer admin')
+        .set('X-Bitcoin-Network', 'testnet')
+        .send({
+          destination: multisigAddress(a, b, 0, 1),
+          amount_sats: 10000,
+          fee_rate_sat_vb: 2,
+        })
+        .expect(201);
+      requestId = body.id;
+      vi.stubEnv('TESTNET_ESPLORA_URL', 'https://explorer.invalid');
+    });
+
+    function fund(value: number) {
+      const empty = { funded_txo_sum: 0, spent_txo_sum: 0, tx_count: 0 };
+      const status = { confirmed: true, block_height: 98, block_time: 1700000000 };
+      const responses: Record<string, unknown> = {
+        '/blocks/tip/height': 100,
+        ['/address/' + expected]: {
+          address: expected,
+          chain_stats: { ...empty, funded_txo_sum: value, tx_count: 1 },
+          mempool_stats: empty,
+        },
+        ['/address/' + expected + '/utxo']: [
+          { txid: 'a'.repeat(64), vout: 0, value, status },
+        ],
+      };
+      vi.stubGlobal('fetch', async (url: string) =>
+        Response.json(responses[new URL(url).pathname]),
+      );
+    }
+
+    function expectReserved(id: string) {
+      const db = new DatabaseSync(path, { readOnly: true });
+      try {
+        expect(db.prepare('SELECT request_id FROM reserved_inputs').all()).toEqual([{ request_id: id }]);
+      } finally {
+        db.close();
+      }
+    }
+
+    async function expectBlocked(url: string) {
+      await prepare('admin', url + '/broadcast').set('X-Bitcoin-Network', 'testnet').expect(409);
+      expect(broadcastSpy).not.toHaveBeenCalled();
+    }
+
+    function expectPending() {
+      const db = new DatabaseSync(path, { readOnly: true });
+      try {
+        expect(db.prepare('SELECT status FROM transfer_requests').get()).toEqual({
+          status: 'pending',
+        });
+        expect(db.prepare('SELECT * FROM transfer_plans').all()).toEqual([]);
+        expect(db.prepare('SELECT * FROM reserved_inputs').all()).toEqual([]);
+        expect(db.prepare('SELECT * FROM wallet_addresses WHERE chain=1').all()).toEqual([]);
+      } finally {
+        db.close();
+      }
+    }
+
+    const read = (url: string, role: string) =>
+      request(app.getHttpServer())
+        .get(url)
+        .set('X-API-Key', 'test-api-key')
+        .set('Authorization', 'Bearer ' + role);
+
+    it('承認受付失敗・応答消失後も同じ案で再試行し、並行受付で状態を二重更新しない', async () => {
+      const url = base + '/' + requestId;
+      const submit = (role = 'admin', network = 'testnet') =>
+        prepare(role, url + '/submit').set('X-Bitcoin-Network', network);
+      await submit('reader').expect(403);
+      await submit('admin', 'mainnet').expect(409);
+      await submit().expect(409);
+      fund(20000);
+      const { body: plan } = await prepare().set('X-Bitcoin-Network', 'testnet').expect(200);
+      vi.stubEnv('APPROVAL_API_ORIGIN', 'http://approval.invalid');
+      vi.stubEnv('APPROVAL_WALLET_TOKEN', 'test-wallet');
+      const send = vi.fn(async (_url: string, init: RequestInit & { body: string }) => {
+        const target = JSON.parse(init.body);
+        await new Promise((resolve) => setTimeout(resolve, 15));
+        return Response.json({ ...target, status: 'pending', decisions: [] });
+      });
+      vi.stubGlobal('fetch', send);
+      await submit().expect(503);
+      expect(send).not.toHaveBeenCalled();
+      vi.stubEnv('APPROVAL_API_ORIGIN', 'https://approval.invalid');
+      send.mockRejectedValueOnce(new Error('response lost'));
+      await submit().expect(503);
+      send.mockImplementationOnce(async (_, init) =>
+        Response.json({...JSON.parse(init.body), amount_sats: 1, status: 'pending', decisions: []}),
+      );
+      await submit().expect(409);
+      expect((await read(url, 'admin')).body.status).toBe('prepared');
+      const responses = await Promise.all([submit().expect(200), submit().expect(200)]);
+      expect(responses[0].body).toMatchObject({ status: 'awaiting_approval', plan });
+      expect(responses[1].body).toEqual(responses[0].body);
+      const count = send.mock.calls.length;
+      await submit().expect(200, responses[0].body);
+      expect(send).toHaveBeenCalledTimes(count);
+      for (const [endpoint, init] of send.mock.calls) {
+        expect(endpoint).toBe('https://approval.invalid/internal/approvals');
+        expect(init.redirect).toBe('error');
+        expect(init.headers).toMatchObject({ Authorization: 'Bearer test-wallet' });
+        expect(JSON.parse(init.body)).toMatchObject({request_id:requestId, plan});
+        expect(init.body).toBe(send.mock.calls[0][1].body);
+      }
+    });
+
+    it.each(['approved', 'rejected'])('承認照合後のみ %s に同期し、却下時だけ予約を解放する', async (status) => {
+      const url = base + '/' + requestId;
+      const sync = (role = 'admin', network = 'testnet') =>
+        prepare(role, url + '/sync').set('X-Bitcoin-Network', network);
+      await sync('reader').expect(403);
+      await sync('admin', 'mainnet').expect(409);
+      await sync().expect(409);
+      fund(20000);
+      const { body: plan } = await prepare().set('X-Bitcoin-Network', 'testnet').expect(200);
+      vi.stubEnv('APPROVAL_API_ORIGIN', 'https://approval.invalid');
+      vi.stubEnv('APPROVAL_WALLET_TOKEN', 'test-wallet');
+      let target: Record<string, unknown> = {};
+      vi.stubGlobal('fetch', async (_: string, init: RequestInit & { body: string }) => {
+        target = JSON.parse(init.body);
+        return Response.json({ ...target, status: 'pending', decisions: [] });
+      });
+      await prepare('admin', url + '/submit').set('X-Bitcoin-Network', 'testnet').expect(200);
+      const first = { username: 'one', decision: 'approve', decided_at: new Date().toISOString() };
+      const second = { ...first, username: 'two' };
+      const get = vi.fn(async (_url: string, _init: RequestInit) =>
+        Response.json({ ...target, status: 'pending', decisions: [first] }),
+      );
+      vi.stubGlobal('fetch', get);
+      get.mockRejectedValueOnce(new Error('offline'));
+      await sync().expect(503);
+      for (const invalid of [
+        { plan: { ...plan, psbt: 'changed' } },
+        { decisions: [first] },
+        { decisions: [first, first] },
+        { decisions: [first, { ...second, username: 'admin' }] },
+        { decisions: [first, { ...second, decided_at: 'invalid' }] },
+        { status: 'rejected', decisions: [first] },
+        { status: 'rejected', decisions: [{ ...first, decision: 'reject' }, second] },
+      ]) {
+        get.mockResolvedValueOnce(Response.json({
+          ...target, status: 'approved', decisions: [first, second], ...invalid,
+        }));
+        await sync().expect(409);
+      }
+      expect((await sync().expect(200)).body.status).toBe('awaiting_approval');
+      const decisions = status === 'approved' ? [first, second] : [{ ...first, decision: 'reject' }];
+      get.mockImplementation(async () => Response.json({ ...target, status, decisions }));
+      const results = await Promise.all([sync().expect(200), sync().expect(200)]);
+      for (const result of results) expect(result.body.status).toBe(status);
+      if (status === 'rejected') {
+        await prepare('admin', url + '/sign').set('X-Bitcoin-Network', 'testnet').expect(409);
+        await expectBlocked(url);
+        await read(url, 'reader').expect(200, results[0].body);
+      }
+      const count = get.mock.calls.length;
+      await sync().expect(200, results[0].body);
+      expect(get).toHaveBeenCalledTimes(count);
+      expect(get).toHaveBeenCalledWith(
+        'https://approval.invalid/internal/approvals/' + requestId + '/' + plan.id,
+        expect.objectContaining({
+          method: 'GET', redirect: 'error',
+          headers: expect.objectContaining({ Authorization: 'Bearer test-wallet' }),
+        }),
+      );
+      const db = new DatabaseSync(path, { readOnly: true });
+      try {
+        expect(db.prepare('SELECT * FROM reserved_inputs').all()).toHaveLength(
+          status === 'approved' ? 1 : 0,
+        );
+      } finally {
+        db.close();
+      }
+    });
+
+    it('同じUTXOを取り合う申請は再試行しても一方だけが予約を保持する', async () => {
+      fund(10400);
+      const { body: other } = await prepare('admin', base)
+        .set('X-Bitcoin-Network', 'testnet')
+        .send({ destination: multisigAddress(a, b, 0, 1), amount_sats: 10000, fee_rate_sat_vb: 2 })
+        .expect(201);
+      const create = (id: string) =>
+        prepare('admin', base + '/' + id + '/prepare').set('X-Bitcoin-Network', 'testnet');
+      const ids = [requestId, other.id];
+      const results = await Promise.all(ids.map(create));
+      expect(results.map((r) => r.status).sort((x, y) => x - y)).toEqual([200, 409]);
+      const winner = results.findIndex((r) => r.status === 200);
+      const loser = ids[1 - winner];
+      await create(ids[winner]).expect(200, results[winner].body);
+      await create(loser).expect(409);
+      await expectBlocked(base + '/' + loser);
+      expect((await read(base + '/' + loser, 'reader')).body).toMatchObject({
+        status: 'pending', plan: null, txid: null,
+      });
+      expectReserved(ids[winner]);
+    });
+
+    async function approvedTransfer() {
+      const url = base + '/' + requestId;
+      const sign = (role = 'admin', network = 'testnet') =>
+        prepare(role, url + '/sign').set('X-Bitcoin-Network', network);
+      await sign('reader').expect(403);
+      await sign('admin', 'mainnet').expect(409);
+      await sign().expect(409);
+      fund(20000);
+      const { body: plan } = await prepare().set('X-Bitcoin-Network', 'testnet').expect(200);
+      vi.stubEnv('APPROVAL_API_ORIGIN', 'https://approval.invalid');
+      vi.stubEnv('APPROVAL_WALLET_TOKEN', 'test-wallet');
+      let target: Record<string, unknown> = {};
+      const decisions = ['one', 'two'].map((username) => ({
+        username, decision: 'approve', decided_at: new Date().toISOString(),
+      }));
+
+      // fixture(1), fixture(2) の 0/0、20,000 sat の単一入力に対する固定署名。
+      const signedA = {
+        request_id: requestId, plan_id: plan.id, signer_id: a.id,
+        signatures: [{
+          input_index: 0,
+          public_key: '02245dd8963d28991e66137afbb42ae75376314c61d278e50e1994d6518ea9e998',
+          signature: '3045022100c0ef736d0cb23138c9093cdc11a217399cf6931bac2065185f112fce87c3ee600220061b2db1655eee7d113332bbed8b7861c6897934461cfc64bc8a4d5f456d75cb01',
+        }],
+      };
+      const signedB = {
+        request_id: requestId, plan_id: plan.id, signer_id: b.id,
+        signatures: [{
+          input_index: 0,
+          public_key: '02d5ff1d4aa86563dfcf335214c9ad4b0028e73652dd5bf3e86066f45e8e870cba',
+          signature: '3045022100b594db67cd48293fe3762c4db310cbc7785fbac9d51d072f265361759871153802202fa917ee94bca7423587d5c0fe18ddf0a483096c0f70e1dd6b2507508222333801',
+        }],
+      };
+      const approve = vi.fn(() => Response.json({ ...target, status: 'approved', decisions }));
+      const signerA = vi.fn(() => Response.json(signedA));
+      const signerB = vi.fn(() => Response.json(signedB));
+      vi.stubGlobal('fetch', async (req: Request | string, init?: RequestInit) => {
+        if (typeof req === 'string') {
+          if (typeof init?.body === 'string') {
+            target = JSON.parse(init.body);
+            return Response.json({ ...target, status: 'pending', decisions: [] });
+          }
+          return approve();
+        }
+        expect(req.method).toBe('POST');
+        expect(req.headers.get('authorization')).toContain('/execute-api/aws4_request');
+        expect(await req.json()).toEqual({ target, signers: { A: a, B: b } });
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        if (req.url === 'https://a.invalid/dev/wallet/sign') return signerA();
+        expect(req.url).toBe('https://b.invalid/dev/wallet/sign');
+        return signerB();
+      });
+      await prepare('admin', url + '/submit').set('X-Bitcoin-Network', 'testnet').expect(200);
+      await sign().expect(409);
+      await prepare('admin', url + '/sync').set('X-Bitcoin-Network', 'testnet').expect(200);
+      return { url, sign, plan, approve, target, signedA, signedB, signerA, signerB };
+    }
+
+    it('承認後に申請額が変わると再試行しても署名も送信も行わない', async () => {
+      const { url, sign, signerA, signerB } = await approvedTransfer();
+      const db = new DatabaseSync(path);
+      try {
+        db.prepare('UPDATE transfer_requests SET amount_sats=amount_sats+1 WHERE id=?').run(requestId);
+      } finally {
+        db.close();
+      }
+      await sign().expect(409);
+      await sign().expect(409);
+      await expectBlocked(url);
+      expect(signerA).not.toHaveBeenCalled();
+      expect(signerB).not.toHaveBeenCalled();
+      expect((await read(url, 'reader')).body).toMatchObject({
+        status: 'approved', signatures: { A: 'pending', B: 'pending' }, txid: null,
+      });
+      expectReserved(requestId);
+    });
+
+    it('承認再照合後に不足分だけ署名を取得し、重複・誤署名・並行操作を処理する', async () => {
+      const { url, sign, plan, approve, target, signedA, signedB, signerA, signerB } =
+        await approvedTransfer();
+      approve.mockReturnValueOnce(new Response(null, { status: 503 }));
+      await sign().expect(503);
+      approve.mockReturnValueOnce(Response.json({ ...target, status: 'pending', decisions: [] }));
+      await sign().expect(409);
+      expect(signerA).not.toHaveBeenCalled();
+      expect(signerB).not.toHaveBeenCalled();
+
+      signerB.mockReturnValueOnce(new Response(null, { status: 503 }));
+      await sign().expect(503);
+      const partial = (await read(url, 'reader').expect(200)).body;
+      expect(partial).toMatchObject({ status: 'signing', signatures: { A: 'signed', B: 'failed' } });
+      await expectBlocked(url);
+      expectReserved(requestId);
+      expect(JSON.stringify(partial)).not.toContain(signedA.signatures[0].signature);
+      signerB.mockReturnValueOnce(Response.json(signedA));
+      await sign().expect(503);
+      signerB.mockReturnValueOnce(Response.json({ ...signedB, plan_id: 'wrong' }));
+      await sign().expect(503);
+      expect((await read(base, 'reader')).body[0].signatures).toEqual(partial.signatures);
+
+      const fault = new DatabaseSync(path);
+      try {
+        fault.exec(`CREATE TRIGGER fail_finalize BEFORE INSERT ON transfer_transactions
+                    BEGIN SELECT RAISE(ABORT, 'save failed'); END;`);
+        await Promise.all([sign().expect(500), sign().expect(500)]);
+        expect((await read(url, 'reader')).body).toMatchObject({
+          status: 'signing', txid: null, signatures: { A: 'signed', B: 'signed' },
+        });
+        expect(fault.prepare('SELECT * FROM transfer_transactions').all()).toEqual([]);
+        fault.exec('DROP TRIGGER fail_finalize');
+        const replace = fault.prepare("UPDATE transfer_signatures SET response=? WHERE slot='B'");
+        replace.run(JSON.stringify({ ...signedB, signatures: signedA.signatures }));
+        await sign().expect(409);
+        expect((await read(url, 'reader')).body.status).toBe('signing');
+        replace.run(JSON.stringify(signedB));
+      } finally {
+        fault.close();
+      }
+      const results = await Promise.all([sign().expect(200), sign().expect(200)]);
+      const beforeRetry = approve.mock.calls.length;
+      await sign().expect(200, results[0].body);
+      expect(approve).toHaveBeenCalledTimes(beforeRetry);
+      for (const result of results) {
+        expect(result.body).toMatchObject({
+          status: 'signed', txid: expect.stringMatching(/^[a-f0-9]{64}$/),
+          broadcast_at: null, confirmations: 0, plan,
+          signatures: { A: 'signed', B: 'signed' },
+        });
+        expect(result.body).not.toHaveProperty('raw_tx');
+        expect(result.text).not.toContain(signedB.signatures[0].signature);
+      }
+      expect(signerA).toHaveBeenCalledTimes(1);
+      expect(signerB).toHaveBeenCalledTimes(4);
+      const db = new DatabaseSync(path, { readOnly: true });
+      try {
+        const transaction = db.prepare('SELECT * FROM transfer_transactions').all();
+        expect(transaction).toEqual([{
+          plan_id: plan.id, txid: results[0].body.txid, raw_tx: expect.stringMatching(/^[0-9a-f]+$/),
+          broadcast_at: null, confirmations: 0,
+        }]);
+        const list = await read(base, 'reader').expect(200);
+        expect(list.body[0].txid).toBe(results[0].body.txid);
+        expect(list.body[0]).not.toHaveProperty('raw_tx');
+        const rows = db.prepare('SELECT response FROM transfer_signatures WHERE plan_id=? ORDER BY slot').all(plan.id);
+        expect(rows.map((row) => JSON.parse(String(row.response)))).toEqual([signedA, signedB]);
+      } finally {
+        db.close();
+      }
+    });
+
+    it.each(['broadcast', 'broadcast_unknown', 'failed'])(
+      '確定取引だけを一度送信し、結果が %s でも入力を保持する',
+      async (expectedStatus) => {
+        const { url, sign, approve, target, signedB } = await approvedTransfer();
+        const broadcast = (role = 'admin', network = 'testnet') =>
+          prepare(role, url + '/broadcast').set('X-Bitcoin-Network', network);
+        await broadcast().expect(409);
+        const { body: signed } = await sign().expect(200);
+        const send = vi.fn(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          if (expectedStatus === 'broadcast_unknown') throw new Error('response lost');
+          if (expectedStatus === 'failed') return new Response('TX decode failed', { status: 400 });
+          return new Response(signed.txid);
+        });
+        const db = new DatabaseSync(path);
+        try {
+          const stored = db.prepare('SELECT raw_tx FROM transfer_transactions').get();
+          vi.stubGlobal('fetch', async (endpoint: string, init: RequestInit) => {
+            if (endpoint.startsWith('https://approval.invalid/')) return approve();
+            if (endpoint === 'https://explorer.invalid/tx/' + signed.txid && init.method !== 'POST')
+              return Response.json({ txid: signed.txid, status: { confirmed: false } });
+            expect(endpoint).toBe('https://explorer.invalid/tx');
+            expect(init.method).toBe('POST');
+            expect(init.body).toBe(stored?.raw_tx);
+            return send();
+          });
+          if (expectedStatus === 'broadcast') {
+            await broadcast('reader').expect(403);
+            await broadcast('admin', 'mainnet').expect(409);
+            await broadcast().send({ raw_tx: '00' }).expect(400);
+            approve.mockReturnValueOnce(Response.json({ ...target, status: 'pending', decisions: [] }));
+            await broadcast().expect(409);
+            vi.stubEnv('TESTNET_ESPLORA_URL', undefined);
+            await broadcast().expect(503);
+            vi.stubEnv('TESTNET_ESPLORA_URL', 'https://explorer.invalid');
+            const replace = db.prepare("UPDATE transfer_signatures SET response=? WHERE slot='B'");
+            replace.run(null);
+            await broadcast().expect(409);
+            replace.run(JSON.stringify(signedB));
+            db.exec("UPDATE transfer_transactions SET raw_tx='00'");
+            await broadcast().expect(409);
+            db.prepare('UPDATE transfer_transactions SET raw_tx=?').run(stored!.raw_tx);
+            db.prepare('UPDATE transfer_transactions SET txid=?').run('f'.repeat(64));
+            await broadcast().expect(409);
+            db.prepare('UPDATE transfer_transactions SET txid=?').run(signed.txid);
+            expect(send).not.toHaveBeenCalled();
+          }
+          const responses = await Promise.all([broadcast(), broadcast()]);
+          expect(responses.map((r) => r.status).sort((x, y) => x - y)).toEqual([200, 409]);
+          const result = responses.find((r) => r.status === 200)!;
+          expect(result.body).toMatchObject({
+            status: expectedStatus, txid: signed.txid, confirmations: 0,
+            broadcast_at: expectedStatus === 'broadcast' ? expect.any(String) : null,
+          });
+          expect(result.body).not.toHaveProperty('raw_tx');
+          await read(url, 'reader').expect(200, result.body);
+          await broadcast().expect(409);
+          expect(send).toHaveBeenCalledTimes(1);
+          expect(db.prepare('SELECT * FROM reserved_inputs').all()).toHaveLength(1);
+        } finally {
+          db.close();
+        }
+        if (expectedStatus === 'broadcast_unknown') {
+          await app.close();
+          await startApp();
+          expect((await read(url, 'reader')).body).toMatchObject({
+            status: 'broadcast_unknown', txid: signed.txid, broadcast_at: null,
+          });
+          await broadcast().expect(409);
+          const result = await prepare('admin', url + '/refresh').set('X-Bitcoin-Network', 'testnet').expect(200);
+          expect(result.body).toMatchObject({ status: 'broadcast', txid: signed.txid });
+          await broadcast().expect(409);
+          expect(broadcastSpy).toHaveBeenCalledTimes(1);
+          expectReserved(requestId);
+        }
+      },
+    );
+
+    it.each(['broadcasting', 'broadcast_unknown'])(
+      '%s から復帰し、照会障害や未検出でも再送せず受理を確認する',
+      async (state) => {
+        const { url, sign } = await approvedTransfer();
+        const refresh = (role = 'admin', network = 'testnet') =>
+          prepare(role, url + '/refresh').set('X-Bitcoin-Network', network);
+        const { body: signed } = await sign().expect(200);
+        await refresh().expect(409);
+        const db = new DatabaseSync(path);
+        try {
+          // 送信直後に停止した接続が残した状態を再現する。
+          db.prepare('UPDATE transfer_requests SET status=? WHERE id=?').run(state, requestId);
+          const lookup = vi.fn(async () =>
+            Response.json({ txid: signed.txid, status: { confirmed: false } }),
+          );
+          vi.stubGlobal('fetch', lookup);
+          await refresh('reader').expect(403);
+          await refresh('admin', 'mainnet').expect(409);
+          await refresh().send({ txid: 'wrong' }).expect(400);
+          expect(lookup).not.toHaveBeenCalled();
+          lookup.mockResolvedValueOnce(new Response(null, { status: 503 }));
+          await refresh().expect(503);
+          lookup.mockResolvedValueOnce(new Response(null, { status: 404 }));
+          lookup.mockResolvedValueOnce(Response.json({ spent: false }));
+          expect((await refresh().expect(200)).body).toMatchObject({
+            status: state, txid: signed.txid, broadcast_at: null,
+          });
+          await prepare('admin', url + '/broadcast').set('X-Bitcoin-Network', 'testnet').expect(409);
+          const { body } = await refresh().expect(200);
+          expect(body).toMatchObject({
+            status: 'broadcast', txid: signed.txid, broadcast_at: expect.any(String),
+          });
+          await refresh().expect(200, body);
+          for (const call of lookup.mock.calls) {
+            expect(call).toEqual([
+              expect.stringMatching(new RegExp(
+                '^https://explorer[.]invalid/tx/(' + signed.txid + '|' + signed.plan.inputs[0].txid + '/outspend/0)$',
+              )),
+              expect.not.objectContaining({ method: 'POST' }),
+            ]);
+          }
+          expect(db.prepare('SELECT * FROM reserved_inputs').all()).toHaveLength(1);
+        } finally {
+          db.close();
+        }
+      },
+    );
+
+    it.each(['accepted', 'unknown'])(
+      '送信応答 %s より先に照会が成功しても送信日時を上書きしない',
+      async (outcome) => {
+        const { url, sign, approve } = await approvedTransfer();
+        const { body: signed } = await sign().expect(200);
+        let started!: () => void;
+        let finish!: () => void;
+        const sending = new Promise<void>((resolve) => { started = resolve; });
+        const responseReady = new Promise<void>((resolve) => { finish = resolve; });
+        vi.stubGlobal('fetch', async (endpoint: string, init: RequestInit) => {
+          if (endpoint.startsWith('https://approval.invalid/')) return approve();
+          if (init.method === 'POST') {
+            started();
+            await responseReady;
+            if (outcome === 'unknown') throw new Error('response lost');
+            return new Response(signed.txid);
+          }
+          return Response.json({ txid: signed.txid, status: { confirmed: false } });
+        });
+        const post = (operation: string) =>
+          prepare('admin', url + '/' + operation).set('X-Bitcoin-Network', 'testnet');
+        const broadcast = post('broadcast').expect(200).then((result) => result.body);
+        await sending;
+        const { body } = await Promise.resolve(post('refresh').expect(200)).finally(finish);
+        expect(body.status).toBe('broadcast');
+        expect(await broadcast).toEqual(body);
+      },
+    );
+
+    it.each(['broadcasting', 'broadcast_unknown'])(
+      '%s から承認数と再編成を追跡し、別の取引による使用確定時だけ失敗にする',
+      async (state) => {
+        const { url, sign } = await approvedTransfer();
+        const { body: signed } = await sign().expect(200);
+        const { txid } = signed;
+        const refresh = () => prepare('admin', url + '/refresh').set('X-Bitcoin-Network', 'testnet');
+        const db = new DatabaseSync(path);
+        try {
+          db.prepare('UPDATE transfer_requests SET status=? WHERE id=?').run(state, requestId);
+          const mined = () => Response.json({ txid, status: { confirmed: true, block_height: 100 } });
+          const lookup = vi.fn(async () => mined());
+          const tip = vi.fn(() => Response.json(100));
+          vi.stubGlobal('fetch', async (endpoint: string) =>
+            endpoint.endsWith('/blocks/tip/height') ? tip() : lookup(),
+          );
+          const { body: confirmed } = await refresh().expect(200);
+          expect(confirmed).toMatchObject({
+            status: 'confirmed', confirmations: 1, broadcast_at: expect.any(String),
+          });
+          tip.mockReturnValueOnce(Response.json(102));
+          expect((await refresh().expect(200)).body.confirmations).toBe(3);
+
+          // 古い照会の未承認応答が後着しても、新しい確定結果を維持する。
+          let started!: () => void;
+          let release!: () => void;
+          const waiting = new Promise<void>((resolve) => { started = resolve; });
+          const ready = new Promise<void>((resolve) => { release = resolve; });
+          lookup.mockImplementationOnce(async () => {
+            started();
+            await ready;
+            return Response.json({ txid, status: { confirmed: false } });
+          });
+          const previous = refresh().expect(200).then((response) => response.body);
+          await waiting;
+          tip.mockReturnValueOnce(Response.json(103));
+          const latest = await Promise.resolve(refresh().expect(200)).finally(release);
+          expect(latest.body.confirmations).toBe(4);
+          expect(await previous).toEqual(latest.body);
+
+          for (const invalid of [99, 101.5, '102']) {
+            tip.mockReturnValueOnce(Response.json(invalid));
+            await refresh().expect(503);
+            await read(url, 'reader').expect(200, latest.body);
+          }
+          // 後発の照会が失敗しただけなら、先発の正常な再編成結果を反映する。
+          const inFlight = new Promise<void>((resolve) => { started = resolve; });
+          const resume = new Promise<void>((resolve) => { release = resolve; });
+          lookup.mockImplementationOnce(async () => {
+            started();
+            await resume;
+            return Response.json({ txid, status: { confirmed: false } });
+          });
+          const unconfirmed = refresh().expect(200).then((response) => response.body);
+          await inFlight;
+          lookup.mockResolvedValueOnce(new Response(null, { status: 503 }));
+          await Promise.resolve(refresh().expect(503)).finally(release);
+          expect(await unconfirmed).toMatchObject({
+            status: 'broadcast', confirmations: 0, broadcast_at: confirmed.broadcast_at,
+          });
+          await refresh().expect(200, confirmed);
+          const missing = () => new Response(null, { status: 404 });
+          lookup.mockResolvedValueOnce(missing()).mockResolvedValueOnce(Response.json({
+            spent: true, txid: 'b'.repeat(64), status: { confirmed: false },
+          }));
+          await refresh().expect(200, confirmed);
+          lookup.mockResolvedValueOnce(missing()).mockResolvedValueOnce(Response.json({
+            spent: true, txid: 'b'.repeat(64), status: { confirmed: true, block_height: 101 },
+          }));
+          const failed = await refresh().expect(200);
+          expect(failed.body).toMatchObject({
+            status: 'failed', confirmations: 0, txid, broadcast_at: confirmed.broadcast_at,
+          });
+          expect(db.prepare('SELECT * FROM reserved_inputs').all()).toHaveLength(1);
+          await refresh().expect(409);
+        } finally {
+          db.close();
+        }
+      },
+    );
+
+    it('管理者と閲覧者が作成前後の申請詳細と一覧を確認できる', async () => {
+      const url = base + '/' + requestId;
+      for (const role of ['admin', 'reader']) {
+        const { body } = await read(url, role)
+          .expect('Cache-Control', 'no-store')
+          .expect(200);
+        expect(body).toMatchObject({
+          id: requestId,
+          amount_sats: 10000,
+          requested_by: 'admin',
+          status: 'pending',
+          network: 'testnet',
+          plan: null,
+        });
+      }
+      fund(20000);
+      const { body: plan } = await prepare()
+        .set('X-Bitcoin-Network', 'testnet')
+        .expect(200);
+      for (const role of ['admin', 'reader']) {
+        const { body: list } = await read(base, role).expect(200);
+        expect(list).toMatchObject([{ id: requestId, status: 'prepared' }]);
+        await read(url, role).expect(200, { ...list[0], network: 'testnet', plan });
+      }
+    });
+
+    it('未認証、権限不足、別ウォレットや存在しない申請の照会を拒否する', async () => {
+      const url = base + '/' + requestId;
+      await request(app.getHttpServer())
+        .get(url)
+        .set('X-API-Key', 'test-api-key')
+        .expect(401);
+      await read(url, 'other').expect(403);
+      await read('/wallets/other/transfer-requests/' + requestId, 'reader').expect(404);
+      await read(base + '/missing', 'admin').expect(404);
+    });
+
+    it('管理者、対象ウォレット、ネットワークを照合する', async () => {
+      await prepare('reader').set('X-Bitcoin-Network', 'testnet').expect(403);
+      await prepare().expect(409);
+      await prepare().set('X-Bitcoin-Network', 'mainnet').expect(409);
+      await prepare('admin', '/wallets/other/transfer-requests/' + requestId + '/prepare')
+        .set('X-Bitcoin-Network', 'testnet')
+        .expect(404);
+      expectPending();
+    });
+
+    it('照会障害や残高不足では申請を変更しない', async () => {
+      vi.stubGlobal('fetch', async () => new Response(null, { status: 503 }));
+      await prepare().set('X-Bitcoin-Network', 'testnet').expect(503);
+      expectPending();
+      fund(10000);
+      await prepare().set('X-Bitcoin-Network', 'testnet').expect(409);
+      expectPending();
+    });
+
+    it('予約の保存失敗時は送金案と採番も取り消す', async () => {
+      fund(20000);
+      const db = new DatabaseSync(path);
+      db.exec(`CREATE TRIGGER fail_reservation BEFORE INSERT ON reserved_inputs
+               BEGIN SELECT RAISE(ABORT, 'reservation failed'); END;`);
+      db.close();
+      await prepare().set('X-Bitcoin-Network', 'testnet').expect(500);
+      expectPending();
+    });
+
+    it('保存した未署名PSBTと同じ案を再試行時にも返す', async () => {
+      fund(20000);
+      const { body: plan } = await prepare()
+        .set('X-Bitcoin-Network', 'testnet')
+        .expect('Cache-Control', 'no-store')
+        .expect(200);
+      expect(plan).toMatchObject({
+        id: expect.any(String),
+        network: 'testnet',
+        inputs: [{ txid: 'a'.repeat(64), vout: 0, value_sats: 20000 }],
+        change: { address: multisigAddress(a, b, 1, 0), address_index: 0 },
+        psbt: expect.stringMatching(/^cHNidP/),
+      });
+      expect(plan.fee_sats + plan.change.value_sats).toBe(10000);
+      vi.stubGlobal('fetch', async () => new Response(null, { status: 503 }));
+      await prepare().set('X-Bitcoin-Network', 'testnet').expect(200, plan);
+      const db = new DatabaseSync(path, { readOnly: true });
+      try {
+        expect(db.prepare('SELECT status FROM transfer_requests').get()).toEqual({
+          status: 'prepared',
+        });
+        expect(db.prepare('SELECT request_id FROM reserved_inputs').all()).toEqual([
+          { request_id: requestId },
+        ]);
+        expect(db.prepare('SELECT * FROM wallet_addresses WHERE chain=1').all()).toHaveLength(1);
+      } finally {
+        db.close();
+      }
+    });
   });
 
   it('matches the fixed address in either order and separates change', () => {

@@ -1,3 +1,5 @@
+import type { TransferStatus } from 'types';
+
 export type TransferInput = {
   destination: string;
   amount_sats: number;
@@ -9,5 +11,5 @@ export type TransferRequest = TransferInput & {
   wallet_id: string;
   requested_by: string;
   created_at: string;
-  status: 'pending';
+  status: TransferStatus;
 };

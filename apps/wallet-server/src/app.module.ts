@@ -1,3 +1,4 @@
+import { ApprovalClient } from './clients/approval-client.ts';
 import { ApiKeyGuard } from './auth/api-key.guard.ts';
 import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { HttpErrorFilter } from './errors/http-error-filter.ts';
@@ -11,6 +12,7 @@ import { AppController } from './handlers/app/get-handler.ts';
 import { AppService } from './services/get-hello.ts';
 import { CreateWalletHandler } from './handlers/wallet/create-handler.ts';
 import { TransferRequestHandler } from './handlers/wallet/transfer-request-handler.ts';
+import { CollectSignatures } from './services/collect-signatures.ts';
 import { TransferRequests } from './services/transfer-requests.ts';
 import { GetWalletHandler } from './handlers/wallet/get-handler.ts';
 import { CreateWallet } from './services/create-wallet.ts';
@@ -46,9 +48,11 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     { provide: APP_GUARD, useClass: AuthGuard },
     Access,
     CognitoClient,
+    ApprovalClient,
     AppService,
     CreateWallet,
     GetWallet,
+    CollectSignatures,
     TransferRequests,
     WalletAddresses,
     WalletRepository,

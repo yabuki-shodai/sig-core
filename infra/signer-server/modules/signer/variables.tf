@@ -65,3 +65,29 @@ variable "existing" {
     error_message = "When reusing a REST API, declare the GET, HEAD, and ANY wallet method authorization settings explicitly."
   }
 }
+
+variable "signing" {
+  description = "署名APIを有効にする場合だけ指定する。承認用トークンはSSMのARNだけを渡す。"
+  type = object({
+    wallet_id                    = string
+    peer_signer_id               = string
+    peer_account_public_key      = string
+    esplora_url                  = string
+    approval_api_origin          = string
+    approval_token_parameter_arn = string
+    allowed_caller_arn           = string
+  })
+  default = null
+
+  validation {
+    condition = var.signing == null ? true : (
+      can(regex("^arn:aws:iam::[0-9]{12}:(role/[A-Za-z0-9+=,.@_-]+|user/[A-Za-z0-9+=,.@_/-]+)$", var.signing.allowed_caller_arn)) &&
+      can(regex("^arn:aws:ssm:[a-z0-9-]+:[0-9]{12}:parameter/[A-Za-z0-9_./-]+$", var.signing.approval_token_parameter_arn)) &&
+      can(regex("^https://[a-zA-Z0-9.-]+(:[0-9]+)?/?$", var.signing.approval_api_origin)) &&
+      can(regex("^https://[a-zA-Z0-9.-]+(:[0-9]+)?(/[a-zA-Z0-9._/-]*)?$", var.signing.esplora_url)) &&
+      can(regex("^[tx]pub[1-9A-HJ-NP-Za-km-z]+$", var.signing.peer_account_public_key)) &&
+      try(trimspace(var.signing.wallet_id) != "" && trimspace(var.signing.peer_signer_id) != "", false)
+    )
+    error_message = "署名にはウォレットID、相手のSigner ID、相手のアカウント公開鍵、HTTPS接続先、SSMパラメータARN、許可するIAMユーザーまたはパスなしロールのARNを指定してください。"
+  }
+}

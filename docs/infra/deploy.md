@@ -1,6 +1,6 @@
 # Signer Server の dev デプロイ
 
-今回の 2-of-2 構成は testnet で新しい鍵を作成する。旧環境のテーブルや KMS 鍵は取り込まず、既存データはそのまま残す。以下の例では未使用のワークスペース名を使う。
+今回の 2-of-2 構成は testnet で新しい鍵を作成する。旧環境のテーブルや KMS 鍵は取り込まず、既存データはそのまま残す。ワークスペースは `signer-a` と `signer-b` を使う。同名の既存環境がある場合は、その状態と対象を確認してから作業する。
 
 ## 1. ビルド（リポジトリのルート）
 
@@ -29,12 +29,12 @@ cat terraform.tfvars
 
 ```hcl
 signers = {
-  signer-a-bip48 = {}
-  signer-b-bip48 = {}
+  signer-a = {}
+  signer-b = {}
 }
 ```
 
-既存の `signers` 設定がある場合は上記の 2 件を追記する。`bitcoin_network` が `testnet`（dev の既定値）であることを確認する。
+既存の `signers` 設定は維持して不足分だけ追加する。`bitcoin_network` が `testnet`（dev の既定値）であることを確認する。
 
 ## 4. Signer を選択
 
@@ -43,13 +43,13 @@ terraform init
 terraform workspace list
 ```
 
-初回は未使用の名前で作成する。再デプロイ時は `terraform workspace select signer-a-bip48` で選択する。
+初回は未使用の名前で作成する。再デプロイ時は `terraform workspace select signer-a` で選択する。
 
 ```sh
-terraform workspace new signer-a-bip48
+terraform workspace new signer-a
 ```
 
-Signer A の手順 5 を終えたら、Signer B についても `signer-b-bip48` を指定して手順 4・5 を実施する。
+Signer A の手順 5 を終えたら、Signer B についても `signer-b` を指定して手順 4・5 を実施する。
 
 ## 5. デプロイと確認
 
@@ -75,6 +75,31 @@ IAM 認証なしで取得できる環境での確認。
 ```sh
 curl -i "$(terraform output -raw invoke_url)/wallet"
 ```
+
+## 署名APIの有効化
+
+dev と prod のどちらも、各 Signer の `signing` 設定を省略すると署名専用の Lambda と `POST /wallet/sign` は作成されない。既に有効な構成から設定を削除すると、次の適用で署名経路が削除される。
+
+1. ウォレットを登録し、wallet-server のウォレットID（`wallets.id`）と、各 Signer の `GET /wallet/key-info` の ID、アカウント拡張公開鍵を確認する。
+2. 各 Signer と同じリージョンに、承認サービスの対応するトークンを SSM Parameter Store の SecureString（AWS 管理キー `aws/ssm`）として個別に用意する。A は `APPROVAL_SIGNER_A_TOKEN`、B は `APPROVAL_SIGNER_B_TOKEN` に対応する。Terraform に渡すのはパラメータの ARN だけとし、トークンの値は入力ファイル、出力、state に含めない。
+3. 各ワークスペースの `signers` エントリ内に次の設定を追加する。例は Signer A 用。B では相手の ID と公開鍵を A のものに変え、B 専用のパラメータ ARN を指定する。ネットワークに一致する Esplora URL と公開鍵を使う。
+
+```hcl
+signing = {
+  wallet_id                    = "<wallet-server のウォレットID>"
+  peer_signer_id               = "<Signer B のキー情報ID>"
+  peer_account_public_key      = "<Signer B のアカウント拡張公開鍵>"
+  esplora_url                  = "https://explorer.example.com/testnet/api"
+  approval_api_origin          = "https://approval.example.com"
+  approval_token_parameter_arn = "arn:aws:ssm:ap-northeast-1:123456789012:parameter/dev/signer-a"
+  allowed_caller_arn           = "arn:aws:iam::123456789012:role/wallet-server"
+}
+```
+
+4. ビルド成果物に `wallet-sign.zip` が含まれることを確認する。手順 5 の適用後に各ワークスペースで `terraform output -raw wallet_sign_invoke_arn` を取得し、該当する呼び出し元にその ARN を対象とした `execute-api:Invoke` を許可する。呼び出しには AWS_IAM の署名を使い、Lambda でも `allowed_caller_arn` に指定した IAM ユーザーまたはパスなし IAM ロールを確認する。
+5. Testnet で、A と B のそれぞれに許可済みの呼び出し元から承認済み送金案を提出する。想定した署名者の応答を確認し、権限のない呼び出し元と別ウォレットの依頼は拒否されることを確認する。
+
+構成のローカル試験はビルド後に Terraform 1.7 以上で `infra/signer-server/modules/signer` に移動し、`terraform init -backend=false` と `terraform test` を実行する。モックプロバイダーで既定の無効状態と A・B の有効設定を検査する。
 
 ## カスタムドメインで `/wallet` を公開する場合
 

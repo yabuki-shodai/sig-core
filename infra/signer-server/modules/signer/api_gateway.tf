@@ -4,13 +4,15 @@ locals {
   rest_api_arn     = one(concat(aws_api_gateway_rest_api.signer[*].execution_arn, data.aws_api_gateway_rest_api.existing[*].execution_arn))
 
   paths = toset(["wallet"])
-  routes = {
+  routes = merge({
     wallet-key-info = { path = "wallet/key-info", method = "GET", function = "wallet-key-info" }
     wallet-get      = { path = "wallet", method = "GET", function = "wallet-get" }
     wallet-head     = { path = "wallet", method = "HEAD", function = "wallet-get" }
     wallet-create   = { path = "wallet", method = "POST", function = "wallet-create" }
     wallet-other    = { path = "wallet", method = "ANY", function = "wallet-get" }
-  }
+    }, var.signing == null ? {} : {
+    wallet-sign = { path = "wallet/sign", method = "POST", function = "wallet-sign" }
+  })
   iam_auth = {
     authorization        = "AWS_IAM"
     authorizer_id        = null
@@ -19,7 +21,7 @@ locals {
   }
   route_authorization = {
     for key, route in local.routes : key => (
-      contains(["wallet-key-info", "wallet-create"], key) ? local.iam_auth : lookup(var.existing.wallet_route_authorization, route.method, null)
+      contains(["wallet-key-info", "wallet-create", "wallet-sign"], key) ? local.iam_auth : lookup(var.existing.wallet_route_authorization, route.method, null)
     )
   }
 }
@@ -52,11 +54,23 @@ resource "aws_api_gateway_resource" "key_info" {
   path_part   = "key-info"
 }
 
+resource "aws_api_gateway_resource" "sign" {
+  count = var.signing == null ? 0 : 1
+
+  rest_api_id = local.rest_api_id
+  parent_id   = aws_api_gateway_resource.path["wallet"].id
+  path_part   = "sign"
+}
+
 resource "aws_api_gateway_method" "route" {
   for_each = local.routes
 
-  rest_api_id          = local.rest_api_id
-  resource_id          = each.key == "wallet-key-info" ? aws_api_gateway_resource.key_info.id : aws_api_gateway_resource.path[each.value.path].id
+  rest_api_id = local.rest_api_id
+  resource_id = {
+    "wallet"          = aws_api_gateway_resource.path["wallet"].id
+    "wallet/key-info" = aws_api_gateway_resource.key_info.id
+    "wallet/sign"     = one(aws_api_gateway_resource.sign[*].id)
+  }[each.value.path]
   http_method          = each.value.method
   authorization        = try(local.route_authorization[each.key].authorization, "NONE")
   authorizer_id        = try(local.route_authorization[each.key].authorizer_id, null)
