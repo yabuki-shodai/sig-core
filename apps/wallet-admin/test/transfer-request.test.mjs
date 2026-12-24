@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parseDetail, validRequest } from "../src/dto/transfer-request.ts";
+import { parseDetail, validRequest, planOperation } from "../src/dto/transfer-request.ts";
 
 const row = {
   wallet_id: "wallet",
@@ -53,4 +53,13 @@ test("承認待ちになっても同じ送金案IDと表示内容を保持する
   assert.equal(submitted.status, "awaiting_approval");
   assert.equal(submitted.plan.id, "plan");
   assert.deepEqual(submitted.plan, prepared.plan);
+});
+
+test("管理者だけが承認待ちの送金案を同期できる", () => {
+  assert.equal(planOperation("awaiting_approval", true), "sync");
+  assert.equal(planOperation("awaiting_approval", false), null);
+  assert.equal(planOperation("prepared", true), "submit");
+  assert.equal(planOperation("pending", true), "prepare");
+  for (const status of ["approved", "rejected", "failed"])
+    assert.equal(planOperation(status, true), null);
 });

@@ -2,6 +2,7 @@ import { config } from "@/configs/config";
 import {
   parseDetail,
   validRequest,
+  type PlanOperation,
   type TransferInput,
   type TransferRequest,
 } from "@/dto/transfer-request";
@@ -30,12 +31,7 @@ export class TransferRequestClient {
     return parseDetail(await response.json(), walletId, requestId, config.bitcoinNetwork);
   }
 
-  async updatePlan(
-    token: string,
-    walletId: string,
-    requestId: string,
-    operation: "prepare" | "submit",
-  ) {
+  async updatePlan(token: string, walletId: string, requestId: string, operation: PlanOperation) {
     await backendClient.fetch(
       `/wallets/${encodeURIComponent(walletId)}/transfer-requests/${encodeURIComponent(requestId)}/${operation}`,
       {

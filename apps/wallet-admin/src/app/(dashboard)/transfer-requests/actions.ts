@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
+import { planOperations, type PlanOperation } from "@/dto/transfer-request";
 import { ApiError } from "@/errors/api-error";
 import { transferRequestClient } from "@/clients/transfer-request-client";
 import { requireAccessToken } from "@/cookies";
@@ -37,14 +38,10 @@ export async function submitTransfer(walletId: string, form: FormData) {
   return null;
 }
 
-export async function updatePlan(
-  walletId: string,
-  requestId: string,
-  operation: "prepare" | "submit",
-) {
+export async function updatePlan(walletId: string, requestId: string, operation: PlanOperation) {
   const token = await requireAccessToken();
   if (!(await headers()).get("origin")) return WalletError.InvalidOrigin;
-  if (operation !== "prepare" && operation !== "submit") return WalletError.InvalidResponse;
+  if (!Object.values(planOperations).includes(operation)) return WalletError.InvalidResponse;
   if (![walletId, requestId].every((id) => typeof id === "string" && /^[a-z0-9-]+$/i.test(id)))
     return WalletError.InvalidResponse;
 
@@ -55,6 +52,11 @@ export async function updatePlan(
       error,
       `POST /wallets/:id/transfer-requests/:requestId/${operation}`,
     );
+    if (operation === "sync") {
+      if (error instanceof ApiError && error.status < 500 && error.status !== 409) return message;
+      if (error instanceof ApiError && error.code === "NETWORK_MISMATCH") return message;
+      return "承認結果を照合できません。申請内容と承認サービスの接続状況を確認してください。";
+    }
     if (operation === "submit") {
       if (error instanceof ApiError && error.status < 500) return message;
       return "承認依頼の結果を確認できません。再読み込みし、送金案作成済みのままなら同じ案で再試行してください。";
@@ -65,5 +67,6 @@ export async function updatePlan(
   }
   revalidatePath("/transfer-requests");
   revalidatePath(`/transfer-requests/${requestId}`);
+  if (operation !== "prepare") revalidatePath("/approvals");
   return null;
 }

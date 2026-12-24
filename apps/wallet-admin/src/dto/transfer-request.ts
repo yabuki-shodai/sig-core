@@ -82,3 +82,18 @@ export function parseDetail(
     throw new SyntaxError("Invalid transfer plan");
   return { ...row, plan: { id: plan.id, fee_sats: plan.fee_sats, change: plan.change } };
 }
+
+export const planOperations = {
+  pending: "prepare",
+  prepared: "submit",
+  awaiting_approval: "sync",
+} as const;
+
+export type PlanOperation = (typeof planOperations)[keyof typeof planOperations];
+
+export function planOperation(status: TransferStatus, admin: boolean): PlanOperation | null {
+  if (!admin) return null;
+  if (status === "pending" || status === "prepared" || status === "awaiting_approval")
+    return planOperations[status];
+  return null;
+}
