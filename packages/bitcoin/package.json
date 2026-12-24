@@ -13,6 +13,7 @@
     "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
+    "@noble/curves": "2.5.0",
     "@scure/bip32": "^2.4.0",
     "@scure/base": "^2.4.0",
     "@scure/btc-signer": "2.5.0",

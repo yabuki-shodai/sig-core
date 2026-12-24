@@ -8,7 +8,7 @@ export function accountPath(network: BitcoinNetwork) {
   return network === "testnet" ? "m/48'/1'/0'/2'" : "m/48'/0'/0'/2'";
 }
 
-function childKey(info: KeyInfo, chain: 0 | 1, index: number) {
+export function childKey(info: KeyInfo, chain: 0 | 1, index: number) {
   const encoded = info.account_extended_public_key;
   if (
     (info.network !== "testnet" && info.network !== "mainnet") ||
