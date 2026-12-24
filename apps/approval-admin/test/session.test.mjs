@@ -11,15 +11,58 @@ const token = (exp) =>
   Buffer.from(JSON.stringify({ exp })).toString("base64url") +
   ".test";
 const valid = token(Math.floor(Date.now() / 1000) + 600);
-const api = createServer((req, res) => {
+const initial = {
+  request_id: "transfer",
+  wallet_id: "wallet",
+  requested_by: "alice",
+  destination: "tb1qexample",
+  amount_sats: 1000,
+  fee_rate_sat_vb: 2,
+  status: "pending",
+  decisions: [],
+  plan: { id: "first", network: "testnet", fee_sats: 400, change: null },
+};
+let review = initial;
+let outcome;
+let posts = [];
+const api = createServer(async (req, res) => {
+  if (req.headers.authorization !== "Bearer " + valid)
+    return res.writeHead(401).end();
+  if (req.url === "/session")
+    return res.end(JSON.stringify({ username: "reviewer" }));
+  if (req.url === "/approvals")
+    return res.end(JSON.stringify(review.status === "pending" ? [review] : []));
+  if (req.url === "/approvals/transfer/first")
+    return res.end(JSON.stringify(review));
   if (
-    req.url !== "/session" ||
-    req.headers.authorization !== "Bearer " + valid
+    req.url === "/approvals/transfer/first/decisions" &&
+    req.method === "POST"
   ) {
-    res.writeHead(401).end();
-    return;
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    const vote = JSON.parse(body);
+    posts.push(vote);
+    if (outcome === 401) return res.writeHead(401).end();
+    const decision = outcome === 409 ? "reject" : vote.decision;
+    const username = outcome === 409 ? "another" : "reviewer";
+    const decisions = [
+      ...review.decisions,
+      { decision, username, decided_at: "2026-12-01T00:00:00Z" },
+    ];
+    review = {
+      ...review,
+      decisions,
+      status:
+        decision === "reject"
+          ? "rejected"
+          : decisions.length === 2
+            ? "approved"
+            : "pending",
+    };
+    res.writeHead(outcome);
+    return res.end(JSON.stringify(review));
   }
-  res.end(JSON.stringify({ username: "reviewer" }));
+  res.writeHead(404).end();
 });
 let server;
 
@@ -153,4 +196,82 @@ test("ログインは固定のコールバックとPKCEを使う", async () => {
   assert.ok(
     cookie.includes("approval_login=" + url.searchParams.get("state") + "."),
   );
+});
+
+const cookie = "approval_session=" + valid;
+const detail = "/?request=transfer&plan=first";
+async function screen(path) {
+  return (await fetch(home + path, { headers: { cookie } })).text();
+}
+
+async function vote(decision, status) {
+  outcome = status;
+  posts = [];
+  const html = await screen(detail);
+  const form = html.match(
+    /<form[^>]*>(?:(?!<\/form>)[\s\S])*?name="decision"/,
+  )?.[0];
+  assert.ok(form);
+  const body = new FormData();
+  for (const match of form.matchAll(/name="([^"]+)"(?: value="([^"]*)")?/g))
+    body.set(match[1], match[2] ?? "");
+  assert.equal(body.get("request"), "transfer");
+  assert.equal(body.get("plan"), "first");
+  body.set("decision", decision);
+  const response = await fetch(home + detail, {
+    method: "POST",
+    headers: { origin: home, cookie },
+    redirect: "manual",
+    body,
+  });
+  assert.equal(response.status, 303);
+  assert.deepEqual(posts, [{ decision }]);
+  return response;
+}
+
+test("一覧・詳細で申請内容を確認し、本人と判断済みの操作を隠す", async () => {
+  review = { ...initial, requested_by: "reviewer" };
+  assert.match(await screen("/"), /tb1qexample/);
+  const own = await screen(detail);
+  assert.match(own, /申請者本人/);
+  assert.doesNotMatch(own, /承認する/);
+  review = initial;
+  await vote("approve", 200);
+  const page = await screen(detail);
+  assert.match(page, /もう1人/);
+  assert.doesNotMatch(page, /却下する/);
+});
+
+test("承認・却下後に最新の結果と判断者を表示する", async () => {
+  for (const decision of ["approve", "reject"]) {
+    review = {
+      ...initial,
+      decisions: [
+        {
+          username: "bob",
+          decision: "approve",
+          decided_at: "2026-11-30T23:00:00Z",
+        },
+      ],
+    };
+    const response = await vote(decision, 200);
+    const html = await screen(response.headers.get("location"));
+    assert.match(html, decision === "approve" ? /承認済み/ : /却下/);
+    assert.match(html, /reviewer/);
+    assert.match(html, /bob/);
+    assert.doesNotMatch(html, /承認する/);
+  }
+});
+
+test("競合時は先に確定した却下と判断者を表示し、失効時はセッションを削除する", async () => {
+  review = initial;
+  const response = await vote("approve", 409);
+  const html = await screen(response.headers.get("location"));
+  assert.match(html, /すでに判断済み/);
+  assert.match(html, /another/);
+  assert.match(html, /却下/);
+  assert.doesNotMatch(html, /承認済み/);
+  review = initial;
+  const expired = await vote("approve", 401);
+  assert.match(expired.headers.get("set-cookie"), /approval_session=;/);
 });

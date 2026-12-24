@@ -1,11 +1,15 @@
+import Link from "next/link";
 import { Suspense } from "react";
 import { cookies } from "next/headers";
-import { getSession } from "@/clients/approval";
+import { ApprovalList, ApprovalDetail } from "@/components/approvals/review";
+import { getSession, loadReviews } from "@/clients/approval";
 import { sessionCookie } from "@/clients/cognito";
 import { SessionExpiry } from "@/components/common/session-expiry";
 import { login, logout } from "./(auth)/actions";
 
-type Props = { searchParams: Promise<{ error?: string }> };
+type Props = {
+  searchParams: Promise<{ error?: string; request?: string; plan?: string }>;
+};
 
 function Login({ message }: { message?: string }) {
   return (
@@ -30,7 +34,7 @@ function Login({ message }: { message?: string }) {
 
 async function Dashboard({ searchParams }: Props) {
   const token = (await cookies()).get(sessionCookie)?.value;
-  const { error } = await searchParams;
+  const { error, request, plan } = await searchParams;
   const unavailable =
     "認証状態を確認できません。時間をおいて再度お試しください。";
   if (error === "unavailable") return <Login message={unavailable} />;
@@ -42,6 +46,9 @@ async function Dashboard({ searchParams }: Props) {
   if (!session)
     return <Login message="セッションが無効です。再度ログインしてください。" />;
   const { username, expiresAt } = session;
+  const data = await loadReviews(token, request, plan).catch(() => null);
+  if (data?.error === "session")
+    return <Login message="再度ログインしてください。" />;
   return (
     <section>
       <SessionExpiry expiresAt={expiresAt} />
@@ -54,6 +61,26 @@ async function Dashboard({ searchParams }: Props) {
           </button>
         </form>
       </div>
+      {!data || data.error || error === "invalid" ? (
+        <div className="mt-6">
+          <p role="alert">
+            {data?.error === "missing"
+              ? "対象の送金案が見つかりません。"
+              : "承認依頼を確認できません。再度お試しください。"}
+          </p>
+          <Link prefetch={false} href="/" className="text-blue-800 underline">
+            承認待ち一覧へ
+          </Link>
+        </div>
+      ) : request ? (
+        <ApprovalDetail
+          record={data.records[0]}
+          username={username}
+          error={error}
+        />
+      ) : (
+        <ApprovalList records={data.records} />
+      )}
     </section>
   );
 }
