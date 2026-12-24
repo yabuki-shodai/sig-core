@@ -8,6 +8,7 @@ import type { PlanOperation } from "@/dto/transfer-request";
 const labels = {
   prepare: ["送金案を作成", "入力を予約し、手数料とお釣りを計算します。"],
   submit: ["承認を依頼", "送金先、金額、手数料、送金案IDを確認してから承認を依頼してください。"],
+  sign: ["署名を依頼", "未取得の署名を依頼し、両署名を検証して取引を確定します。"],
   sync: ["承認結果を同期", "承認サービスに保存された最新の判断を確認します。"],
 } as const;
 

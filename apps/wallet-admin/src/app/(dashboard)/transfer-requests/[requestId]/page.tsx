@@ -11,7 +11,7 @@ import {
 } from "@/components/common";
 import PlanForm from "@/components/transfer-requests/plan-form";
 import { requireAccessToken } from "@/cookies";
-import { transferStatuses, planOperation } from "@/dto/transfer-request";
+import { transferStatuses, planOperation, signatureProgress } from "@/dto/transfer-request";
 import { handleCurrentUserError } from "@/errors/auth-error";
 import { handleWalletError, walletMessage } from "@/errors/wallet-error";
 import { formatBtc } from "@/utils/bitcoin";
@@ -32,6 +32,7 @@ export default async function Page({ params }: { params: Promise<{ requestId: st
     .catch((e) => walletMessage(e, "GET /wallets/:id/transfer-requests/:requestId"));
   if (typeof row === "string") return <ErrorState title="申請を取得できません" message={row} />;
   const { plan } = row;
+  const signatures = signatureProgress(row);
   const operation = planOperation(row.status, user.admin === true);
   return (
     <>
@@ -93,6 +94,13 @@ export default async function Page({ params }: { params: Promise<{ requestId: st
           </SectionPanel>
         )}
       </div>
+      {signatures && (
+        <DetailPanel title="署名進捗" rows={[
+          ["取得済み",signatures.progress],
+          ["Signer A",signatures.signerA],
+          ["Signer B",signatures.signerB],
+        ]}/>
+      )}
       {operation && (
         <PlanForm key={row.status} walletId={wallet.id} requestId={row.id} operation={operation} />
       )}

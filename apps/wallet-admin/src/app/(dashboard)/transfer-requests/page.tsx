@@ -3,7 +3,7 @@ import { transferRequestClient } from "@/clients/transfer-request-client";
 import { walletClient } from "@/clients/wallet-client";
 import { EmptyState, ErrorState, ListPanel, PageHeader, ReloadButton } from "@/components/common";
 import TransferForm from "@/components/transfer-requests/transfer-form";
-import { transferStatuses } from "@/dto/transfer-request";
+import { signatureProgress, transferStatuses } from "@/dto/transfer-request";
 import { config } from "@/configs/config";
 import { requireAccessToken } from "@/cookies";
 import { handleCurrentUserError } from "@/errors/auth-error";
@@ -50,6 +50,7 @@ export default async function Page() {
             amount: formatBtc(row.amount_sats),
             rate: row.fee_rate_sat_vb,
             status: transferStatuses[row.status],
+            progress: signatureProgress(row)?.progress ?? "—",
             href: `/transfer-requests/${row.id}`,
           }))}
           columns={[
@@ -58,6 +59,7 @@ export default async function Page() {
             { key: "amount", label: "送金額（BTC）", align: "right" },
             { key: "rate", label: "手数料率（sat/vB）", align: "right" },
             { key: "status", label: "状態" },
+            { key: "progress", label: "署名進捗" },
             { key: "destination", label: "送金先アドレス", mono: true },
             { key: "id", label: "申請ID", mono: true },
           ]}

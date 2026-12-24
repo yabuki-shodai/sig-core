@@ -3,6 +3,8 @@
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { planOperations, type PlanOperation } from "@/dto/transfer-request";
+import { authClient } from "@/clients/auth-client";
+import { handleCurrentUserError } from "@/errors/auth-error";
 import { ApiError } from "@/errors/api-error";
 import { transferRequestClient } from "@/clients/transfer-request-client";
 import { requireAccessToken } from "@/cookies";
@@ -45,6 +47,11 @@ export async function updatePlan(walletId: string, requestId: string, operation:
   if (![walletId, requestId].every((id) => typeof id === "string" && /^[a-z0-9-]+$/i.test(id)))
     return WalletError.InvalidResponse;
 
+  if (operation === "sign") {
+    const user = await authClient.getCurrentUser(token).catch(handleCurrentUserError);
+    if (typeof user === "string") return user;
+    if (!user.admin) return WalletError.Forbidden;
+  }
   try {
     await transferRequestClient.updatePlan(token, walletId, requestId, operation);
   } catch (error) {
@@ -52,6 +59,14 @@ export async function updatePlan(walletId: string, requestId: string, operation:
       error,
       `POST /wallets/:id/transfer-requests/:requestId/${operation}`,
     );
+    if (operation === "sign") {
+      // 一方の署名だけ保存されている場合もあるため、失敗時にも再取得する。
+      revalidatePath("/signing-requests");
+      revalidatePath("/transfer-requests");
+      revalidatePath(`/transfer-requests/${requestId}`);
+      if (error instanceof ApiError && (error.code || error.status < 500)) return message;
+      return "署名結果を確認できません。各署名者の状態を確認してください。";
+    }
     if (operation === "sync") {
       if (error instanceof ApiError && error.status < 500 && error.status !== 409) return message;
       if (error instanceof ApiError && error.code === "NETWORK_MISMATCH") return message;
@@ -68,5 +83,6 @@ export async function updatePlan(walletId: string, requestId: string, operation:
   revalidatePath("/transfer-requests");
   revalidatePath(`/transfer-requests/${requestId}`);
   if (operation !== "prepare") revalidatePath("/approvals");
+  if (operation === "sync" || operation === "sign") revalidatePath("/signing-requests");
   return null;
 }
