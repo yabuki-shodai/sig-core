@@ -5,10 +5,10 @@
 ## 送金案とPSBT
 
 - [x] [001 送金申請の状態遷移を定義する](001-transfer-states.md)
-- [ ] [002 送金案と状態を保存する](002-transfer-storage.md)
-- [ ] [003 送金に使えるUTXOを抽出する](003-spendable-utxos.md)
+- [x] [002 送金案と状態を保存する](002-transfer-storage.md)
+- [x] [003 送金に使えるUTXOを抽出する](003-spendable-utxos.md)
 - [x] [004 送金先とお釣りの出力スクリプトを作る](004-output-scripts.md)
-- [ ] [005 手数料率から手数料総額を見積もる](005-fee-estimation.md)
+- [x] [005 手数料率から手数料総額を見積もる](005-fee-estimation.md)
 - [ ] [006 送金額と手数料を満たす入力を選択する](006-coin-selection.md)
 - [ ] [007 複数申請によるUTXOの二重使用を防ぐ](007-reserve-inputs.md)
 - [ ] [008 送金案にお釣りアドレスを割り当てる](008-bind-change.md)
@@ -19,7 +19,7 @@
 
 ## 承認
 
-- [ ] [013 業務上の承認条件を決める](013-approval-rules.md)
+- [x] [013 業務上の承認条件を決める](013-approval-rules.md)
 - [ ] [014 承認APIに認証と権限確認を実装する](014-approval-auth.md)
 - [ ] [015 承認対象と判断履歴を保存する](015-approval-storage.md)
 - [ ] [016 送金案を承認待ちにする](016-submit-approval.md)
