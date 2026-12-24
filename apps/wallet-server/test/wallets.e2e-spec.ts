@@ -500,6 +500,70 @@ describe('Bitcoin wallet registration', () => {
       }
     });
 
+    it.each(['approved', 'rejected'])('承認照合後のみ %s に同期し、却下時だけ予約を解放する', async (status) => {
+      const url = base + '/' + requestId;
+      const sync = (role = 'admin', network = 'testnet') =>
+        prepare(role, url + '/sync').set('X-Bitcoin-Network', network);
+      await sync('reader').expect(403);
+      await sync('admin', 'mainnet').expect(409);
+      await sync().expect(409);
+      fund(20000);
+      const { body: plan } = await prepare().set('X-Bitcoin-Network', 'testnet').expect(200);
+      vi.stubEnv('APPROVAL_API_ORIGIN', 'https://approval.invalid');
+      vi.stubEnv('APPROVAL_WALLET_TOKEN', 'test-wallet');
+      let target: Record<string, unknown> = {};
+      vi.stubGlobal('fetch', async (_: string, init: RequestInit & { body: string }) => {
+        target = JSON.parse(init.body);
+        return Response.json({ ...target, status: 'pending', decisions: [] });
+      });
+      await prepare('admin', url + '/submit').set('X-Bitcoin-Network', 'testnet').expect(200);
+      const first = { username: 'one', decision: 'approve', decided_at: new Date().toISOString() };
+      const second = { ...first, username: 'two' };
+      const get = vi.fn(async (_url: string, _init: RequestInit) =>
+        Response.json({ ...target, status: 'pending', decisions: [first] }),
+      );
+      vi.stubGlobal('fetch', get);
+      get.mockRejectedValueOnce(new Error('offline'));
+      await sync().expect(503);
+      for (const invalid of [
+        { plan: { ...plan, psbt: 'changed' } },
+        { decisions: [first] },
+        { decisions: [first, first] },
+        { decisions: [first, { ...second, username: 'admin' }] },
+        { decisions: [first, { ...second, decided_at: 'invalid' }] },
+        { status: 'rejected', decisions: [first] },
+        { status: 'rejected', decisions: [{ ...first, decision: 'reject' }, second] },
+      ]) {
+        get.mockResolvedValueOnce(Response.json({
+          ...target, status: 'approved', decisions: [first, second], ...invalid,
+        }));
+        await sync().expect(409);
+      }
+      expect((await sync().expect(200)).body.status).toBe('awaiting_approval');
+      const decisions = status === 'approved' ? [first, second] : [{ ...first, decision: 'reject' }];
+      get.mockImplementation(async () => Response.json({ ...target, status, decisions }));
+      const results = await Promise.all([sync().expect(200), sync().expect(200)]);
+      for (const result of results) expect(result.body.status).toBe(status);
+      const count = get.mock.calls.length;
+      await sync().expect(200, results[0].body);
+      expect(get).toHaveBeenCalledTimes(count);
+      expect(get).toHaveBeenCalledWith(
+        'https://approval.invalid/internal/approvals/' + requestId + '/' + plan.id,
+        expect.objectContaining({
+          method: 'GET', redirect: 'error',
+          headers: expect.objectContaining({ Authorization: 'Bearer test-wallet' }),
+        }),
+      );
+      const db = new DatabaseSync(path, { readOnly: true });
+      try {
+        expect(db.prepare('SELECT * FROM reserved_inputs').all()).toHaveLength(
+          status === 'approved' ? 1 : 0,
+        );
+      } finally {
+        db.close();
+      }
+    });
+
     it('管理者と閲覧者が作成前後の申請詳細と一覧を確認できる', async () => {
       const url = base + '/' + requestId;
       for (const role of ['admin', 'reader']) {

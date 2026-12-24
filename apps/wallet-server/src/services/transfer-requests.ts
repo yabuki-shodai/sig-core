@@ -5,7 +5,8 @@ import { buildPsbt, isRecipientAddress, outputScript } from 'bitcoin';
 import { randomUUID } from 'node:crypto';
 import { selectCoins } from './coin-selection.ts';
 import { GetWallet } from './get-wallet.ts';
-import type { TransferInput } from '../dto/transfer-request.ts';
+import type { ApprovalTarget, BitcoinNetwork, TransferPlan } from 'types';
+import type { TransferInput, TransferRequest } from '../dto/transfer-request.ts';
 import { WalletRepository } from '../repositories/wallet-repository.ts';
 import { WalletAddresses } from './wallet-addresses.ts';
 
@@ -37,32 +38,8 @@ export class TransferRequests {
     const request = this.detail(id, requestId);
     if (request.network !== network) throw apiError('NETWORK_MISMATCH');
     if (request.status === 'awaiting_approval') return request;
-    if (request.status !== 'prepared' || !request.plan || request.plan.network !== network)
-      throw new ConflictException();
-
-    const { plan } = request;
-    await this.approvals.submit({
-      request_id: requestId,
-      wallet_id: request.wallet_id,
-      requested_by: request.requested_by,
-      destination: request.destination,
-      amount_sats: request.amount_sats,
-      fee_rate_sat_vb: request.fee_rate_sat_vb,
-      plan: {
-        id: plan.id,
-        network: plan.network,
-        inputs: plan.inputs.map(({ txid, vout, chain, address_index, value_sats }) => ({
-          txid, vout, chain, address_index, value_sats,
-        })),
-        change: plan.change && {
-          address: plan.change.address,
-          address_index: plan.change.address_index,
-          value_sats: plan.change.value_sats,
-        },
-        fee_sats: plan.fee_sats,
-        psbt: plan.psbt,
-      },
-    });
+    if (request.status !== 'prepared') throw new ConflictException();
+    await this.approvals.submit(approvalTarget(request));
     try {
       this.repository.transitionTransfer(id, requestId, 'prepared', 'awaiting_approval');
     } catch (error) {
@@ -70,6 +47,25 @@ export class TransferRequests {
       if (!(error instanceof ConflictException) ||
         this.repository.getTransfer(id, requestId).status !== 'awaiting_approval')
         throw error;
+    }
+    return this.detail(id, requestId);
+  }
+
+  async sync(id: string, requestId: string, network: string | undefined) {
+    const request = this.detail(id, requestId);
+    if (request.network !== network) throw apiError('NETWORK_MISMATCH');
+    if (request.status === 'approved' || request.status === 'rejected') return request;
+    if (request.status !== 'awaiting_approval') throw new ConflictException();
+
+    const { status } = await this.approvals.get(approvalTarget(request));
+    if (status !== 'pending') {
+      try {
+        this.repository.transitionTransfer(id, requestId, 'awaiting_approval', status);
+      } catch (error) {
+        if (!(error instanceof ConflictException) ||
+          this.repository.getTransfer(id, requestId).status !== status)
+          throw error;
+      }
     }
     return this.detail(id, requestId);
   }
@@ -119,4 +115,33 @@ export class TransferRequests {
       throw new BadRequestException('Invalid fee rate');
     return this.repository.createTransfer(wallet.id, username, input);
   }
+}
+
+export function approvalTarget(
+  request: TransferRequest & { network: BitcoinNetwork; plan: TransferPlan | null },
+): ApprovalTarget {
+  const { plan } = request;
+  if (!plan || plan.network !== request.network) throw new ConflictException();
+  return {
+    request_id: request.id,
+    wallet_id: request.wallet_id,
+    requested_by: request.requested_by,
+    destination: request.destination,
+    amount_sats: request.amount_sats,
+    fee_rate_sat_vb: request.fee_rate_sat_vb,
+    plan: {
+      id: plan.id,
+      network: plan.network,
+      inputs: plan.inputs.map(({ txid, vout, chain, address_index, value_sats }) => ({
+        txid, vout, chain, address_index, value_sats,
+      })),
+      change: plan.change && {
+        address: plan.change.address,
+        address_index: plan.change.address_index,
+        value_sats: plan.change.value_sats,
+      },
+      fee_sats: plan.fee_sats,
+      psbt: plan.psbt,
+    },
+  };
 }

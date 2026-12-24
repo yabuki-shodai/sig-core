@@ -57,6 +57,18 @@ export class TransferRequestHandler {
     return this.service.submit(id, requestId, network);
   }
 
+  @Post(':requestId/sync')
+  @Roles('wallet-admin')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  sync(
+    @Param('id') id: string,
+    @Param('requestId') requestId: string,
+    @Headers('x-bitcoin-network') network: string | undefined,
+  ) {
+    return this.service.sync(id, requestId, network);
+  }
+
   @Post()
   @Roles('wallet-admin')
   create(
