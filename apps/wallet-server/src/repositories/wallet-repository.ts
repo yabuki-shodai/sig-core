@@ -226,12 +226,21 @@ export class WalletRepository implements OnModuleDestroy {
     walletId: string,
     requestId: string,
     planId: string,
-    from: 'broadcasting' | 'broadcast_unknown',
+    txid: string,
   ) {
     const db = this.db;
     db.exec('BEGIN IMMEDIATE');
     try {
-      this.updateStatus(walletId, requestId, from, 'broadcast');
+      // 送信応答より先に照会で受理が判明した場合も、最初の確認日時を維持する。
+      const current = this.getTransfer(walletId, requestId);
+      if (current.txid !== txid) throw new ConflictException('Transaction mismatch');
+      if (current.status === 'broadcast' || current.status === 'confirmed') {
+        db.exec('COMMIT');
+        return;
+      }
+      if (current.status !== 'broadcasting' && current.status !== 'broadcast_unknown')
+        throw new ConflictException('Unexpected transaction status');
+      this.updateStatus(walletId, requestId, current.status, 'broadcast');
       const result = db.prepare(`
         UPDATE transfer_transactions SET broadcast_at=?
         WHERE plan_id=? AND broadcast_at IS NULL

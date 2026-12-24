@@ -114,12 +114,32 @@ export class TransferRequests {
     this.repository.transitionTransfer(id, requestId, 'signed', 'broadcasting');
     const result = await this.esplora.broadcast(request.network, saved);
     if (result === 'accepted') {
-      this.repository.recordBroadcast(id, requestId, target.plan.id, 'broadcasting');
+      this.repository.recordBroadcast(id, requestId, target.plan.id, saved.txid);
     } else {
-      this.repository.transitionTransfer(
-        id, requestId, 'broadcasting', result === 'rejected' ? 'failed' : 'broadcast_unknown',
-      );
+      try {
+        this.repository.transitionTransfer(
+          id, requestId, 'broadcasting', result === 'rejected' ? 'failed' : 'broadcast_unknown',
+        );
+      } catch (error) {
+        if (!(error instanceof ConflictException)) throw error;
+        const current = this.repository.getTransfer(id, requestId);
+        if (current.txid !== saved.txid || !current.broadcast_at) throw error;
+      }
     }
+    return this.detail(id, requestId);
+  }
+
+  async refresh(id: string, requestId: string, network: string | undefined) {
+    const request = this.detail(id, requestId);
+    if (request.network !== network) throw apiError('NETWORK_MISMATCH');
+    if (request.status === 'broadcast' || request.status === 'confirmed') return request;
+    if (
+      (request.status !== 'broadcasting' && request.status !== 'broadcast_unknown') ||
+      !request.txid || !request.plan || request.plan.network !== network
+    ) throw new ConflictException();
+
+    const status = await this.esplora.getTransactionStatus(request.network, request.txid);
+    if (status) this.repository.recordBroadcast(id, requestId, request.plan.id, request.txid);
     return this.detail(id, requestId);
   }
 

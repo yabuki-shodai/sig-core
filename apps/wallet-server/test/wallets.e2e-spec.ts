@@ -756,6 +756,80 @@ describe('Bitcoin wallet registration', () => {
       },
     );
 
+    it.each(['broadcasting', 'broadcast_unknown'])(
+      '%s から復帰し、照会障害や未検出でも再送せず受理を確認する',
+      async (state) => {
+        const { url, sign } = await approvedTransfer();
+        const refresh = (role = 'admin', network = 'testnet') =>
+          prepare(role, url + '/refresh').set('X-Bitcoin-Network', network);
+        const { body: signed } = await sign().expect(200);
+        await refresh().expect(409);
+        const db = new DatabaseSync(path);
+        try {
+          // 送信直後に停止した接続が残した状態を再現する。
+          db.prepare('UPDATE transfer_requests SET status=? WHERE id=?').run(state, requestId);
+          const lookup = vi.fn(async () =>
+            Response.json({ txid: signed.txid, status: { confirmed: false } }),
+          );
+          vi.stubGlobal('fetch', lookup);
+          await refresh('reader').expect(403);
+          await refresh('admin', 'mainnet').expect(409);
+          await refresh().send({ txid: 'wrong' }).expect(400);
+          expect(lookup).not.toHaveBeenCalled();
+          lookup.mockResolvedValueOnce(new Response(null, { status: 503 }));
+          await refresh().expect(503);
+          lookup.mockResolvedValueOnce(new Response(null, { status: 404 }));
+          expect((await refresh().expect(200)).body).toMatchObject({
+            status: state, txid: signed.txid, broadcast_at: null,
+          });
+          await prepare('admin', url + '/broadcast').set('X-Bitcoin-Network', 'testnet').expect(409);
+          const { body } = await refresh().expect(200);
+          expect(body).toMatchObject({
+            status: 'broadcast', txid: signed.txid, broadcast_at: expect.any(String),
+          });
+          await refresh().expect(200, body);
+          for (const call of lookup.mock.calls) {
+            expect(call).toEqual([
+              'https://explorer.invalid/tx/' + signed.txid,
+              expect.not.objectContaining({ method: 'POST' }),
+            ]);
+          }
+          expect(db.prepare('SELECT * FROM reserved_inputs').all()).toHaveLength(1);
+        } finally {
+          db.close();
+        }
+      },
+    );
+
+    it.each(['accepted', 'unknown'])(
+      '送信応答 %s より先に照会が成功しても送信日時を上書きしない',
+      async (outcome) => {
+        const { url, sign, approve } = await approvedTransfer();
+        const { body: signed } = await sign().expect(200);
+        let started!: () => void;
+        let finish!: () => void;
+        const sending = new Promise<void>((resolve) => { started = resolve; });
+        const responseReady = new Promise<void>((resolve) => { finish = resolve; });
+        vi.stubGlobal('fetch', async (endpoint: string, init: RequestInit) => {
+          if (endpoint.startsWith('https://approval.invalid/')) return approve();
+          if (init.method === 'POST') {
+            started();
+            await responseReady;
+            if (outcome === 'unknown') throw new Error('response lost');
+            return new Response(signed.txid);
+          }
+          return Response.json({ txid: signed.txid, status: { confirmed: false } });
+        });
+        const post = (operation: string) =>
+          prepare('admin', url + '/' + operation).set('X-Bitcoin-Network', 'testnet');
+        const broadcast = post('broadcast').expect(200).then((result) => result.body);
+        await sending;
+        const { body } = await Promise.resolve(post('refresh').expect(200)).finally(finish);
+        expect(body.status).toBe('broadcast');
+        expect(await broadcast).toEqual(body);
+      },
+    );
+
     it('管理者と閲覧者が作成前後の申請詳細と一覧を確認できる', async () => {
       const url = base + '/' + requestId;
       for (const role of ['admin', 'reader']) {

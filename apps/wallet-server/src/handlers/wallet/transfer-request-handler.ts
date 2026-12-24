@@ -96,6 +96,20 @@ export class TransferRequestHandler {
     return this.service.broadcast(id, requestId, network);
   }
 
+  @Post(':requestId/refresh')
+  @Roles('wallet-admin')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  refresh(
+    @Param('id') id: string,
+    @Param('requestId') requestId: string,
+    @Headers('x-bitcoin-network') network: string | undefined,
+    @Body() body: unknown,
+  ) {
+    if (body !== undefined) throw new BadRequestException('Unexpected body');
+    return this.service.refresh(id, requestId, network);
+  }
+
   @Post()
   @Roles('wallet-admin')
   create(
