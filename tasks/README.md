@@ -39,11 +39,11 @@
 - [x] [027 Signer A・Bの署名APIを公開する](027-signer-api.md)
 - [x] [028 承認済み送金案の署名を収集する](028-collect-signatures.md)
 - [x] [029 両署名を検証して取引を確定する](029-finalize-transaction.md)
-- [ ] [030 管理画面に実際の署名進捗を表示する](030-signature-view.md)
+- [x] [030 管理画面に実際の署名進捗を表示する](030-signature-view.md)
 
 ## 送信と状態管理
 
-- [ ] [031 Bitcoinネットワークへの送信処理を作る](031-broadcast-client.md)
+- [x] [031 Bitcoinネットワークへの送信処理を作る](031-broadcast-client.md)
 - [ ] [032 送金申請から確定済み取引を送信する](032-broadcast-transfer.md)
 - [ ] [033 送信結果が不明な取引を照会する](033-reconcile-broadcast.md)
 - [ ] [034 送信後の承認数と失敗を追跡する](034-confirmation-tracking.md)
