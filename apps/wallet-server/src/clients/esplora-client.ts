@@ -20,6 +20,26 @@ const invalidTransaction = new Set([
   'bad-txns-prevout-null',
 ]);
 
+type TransactionStatus =
+  { confirmed: false } | { confirmed: true; block_height: number };
+const txidPattern = /^[a-f0-9]{64}$/;
+
+function transactionStatus(value: unknown): TransactionStatus {
+  if (!value || typeof value !== 'object' || !('confirmed' in value))
+    throw apiError('EXPLORER_UNAVAILABLE');
+  if (value.confirmed === false && !('block_height' in value))
+    return { confirmed: false };
+  if (
+    value.confirmed === true &&
+    'block_height' in value &&
+    typeof value.block_height === 'number' &&
+    Number.isSafeInteger(value.block_height) &&
+    value.block_height >= 0
+  )
+    return { confirmed: true, block_height: value.block_height };
+  throw apiError('EXPLORER_UNAVAILABLE');
+}
+
 @Injectable()
 export class EsploraClient {
   private get baseUrl() {
@@ -53,7 +73,7 @@ export class EsploraClient {
     { txid, raw_tx }: { txid: string; raw_tx: string },
   ): Promise<'accepted' | 'rejected' | 'unknown'> {
     this.assertBroadcastConfigured(network);
-    if (!/^[a-f0-9]{64}$/.test(txid) || !/^(?:[a-f0-9]{2})+$/i.test(raw_tx))
+    if (!txidPattern.test(txid) || !/^(?:[a-f0-9]{2})+$/i.test(raw_tx))
       return 'rejected';
     try {
       const response = await fetch(this.baseUrl + '/tx', {
@@ -77,6 +97,79 @@ export class EsploraClient {
       // 送信後の切断やタイムアウトでは入力予約を維持し、保存済みtxidで照会する。
       return 'unknown';
     }
+  }
+
+  private async lookup(path: string, signal: AbortSignal) {
+    try {
+      const response = await fetch(this.baseUrl + '/tx/' + path, {
+        redirect: 'error',
+        signal,
+      });
+      if (response.status === 404) return null;
+      if (response.status !== 200) throw new Error();
+      const result: unknown = await response.json();
+      if (!result || typeof result !== 'object') throw new Error();
+      return result;
+    } catch {
+      throw apiError('EXPLORER_UNAVAILABLE');
+    }
+  }
+
+  async getTransactionStatus(
+    network: BitcoinNetwork,
+    txid: string,
+  ): Promise<TransactionStatus | null> {
+    this.assertBroadcastConfigured(network);
+    if (!txidPattern.test(txid)) throw apiError('EXPLORER_UNAVAILABLE');
+    const result = await this.lookup(txid, AbortSignal.timeout(10000));
+    if (!result) return null;
+    if (!('txid' in result) || result.txid !== txid || !('status' in result))
+      throw apiError('EXPLORER_UNAVAILABLE');
+    return transactionStatus(result.status);
+  }
+
+  async hasConfirmedConflict(
+    network: BitcoinNetwork,
+    txid: string,
+    inputs: { txid: string; vout: number }[],
+  ): Promise<boolean> {
+    this.assertBroadcastConfigured(network);
+    if (!txidPattern.test(txid) || !inputs.length)
+      throw apiError('EXPLORER_UNAVAILABLE');
+    const signal = AbortSignal.timeout(10000);
+    for (const input of inputs) {
+      if (
+        !txidPattern.test(input.txid) ||
+        !Number.isInteger(input.vout) ||
+        input.vout < 0 ||
+        input.vout >= 0xffffffff
+      )
+        throw apiError('EXPLORER_UNAVAILABLE');
+      const result = await this.lookup(
+        input.txid + '/outspend/' + input.vout,
+        signal,
+      );
+      // 親出力の未検出は未使用の証明にならない。
+      if (!result || !('spent' in result))
+        throw apiError('EXPLORER_UNAVAILABLE');
+      if (
+        result.spent === false &&
+        !('txid' in result) &&
+        !('status' in result)
+      )
+        continue;
+      if (
+        result.spent !== true ||
+        !('txid' in result) ||
+        typeof result.txid !== 'string' ||
+        !txidPattern.test(result.txid) ||
+        !('status' in result)
+      )
+        throw apiError('EXPLORER_UNAVAILABLE');
+      if (transactionStatus(result.status).confirmed && result.txid !== txid)
+        return true;
+    }
+    return false;
   }
 
   // 承認済みと未承認の入出金集計を取得する。

@@ -99,3 +99,116 @@ describe('EsploraClient.broadcast', () => {
     expect(send).toHaveBeenCalledTimes(1);
   });
 });
+
+const input = { txid: 'cd'.repeat(32), vout: 2 };
+const other = 'ef'.repeat(32);
+const confirmed = { confirmed: true, block_height: 123 };
+
+describe('EsploraClient.getTransactionStatus', () => {
+  it('txid一致時に未承認と承認済みを識別する', async () => {
+    for (const status of [{ confirmed: false }, confirmed]) {
+      send.mockResolvedValueOnce(Response.json({ txid: tx.txid, status }));
+      await expect(
+        client.getTransactionStatus('testnet', tx.txid),
+      ).resolves.toEqual(status);
+    }
+    const [url, options] = send.mock.calls[0];
+    expect(url).toBe('https://explorer.invalid/testnet/api/tx/' + tx.txid);
+    expect(options?.redirect).toBe('error');
+    expect(options?.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it('404だけを未検出とし障害・不正な応答は503にする', async () => {
+    send.mockResolvedValueOnce(new Response(null, { status: 404 }));
+    await expect(
+      client.getTransactionStatus('testnet', tx.txid),
+    ).resolves.toBeNull();
+    for (const response of [
+      new Response(null, { status: 503 }),
+      Response.json(null),
+      new Response('malformed'),
+      Response.json({ txid: other, status: confirmed }),
+      Response.json({ txid: tx.txid, status: { confirmed: true } }),
+      Response.json({
+        txid: tx.txid,
+        status: { confirmed: true, block_height: -1 },
+      }),
+      Response.json({
+        txid: tx.txid,
+        status: { confirmed: false, block_height: 123 },
+      }),
+    ]) {
+      send.mockResolvedValueOnce(response);
+      await expect(
+        client.getTransactionStatus('testnet', tx.txid),
+      ).rejects.toMatchObject({ status: 503 });
+    }
+  });
+
+  it('無効な照会先には接続しない', async () => {
+    await expect(
+      client.getTransactionStatus('testnet', '../bad'),
+    ).rejects.toMatchObject({ status: 503 });
+    await expect(
+      client.getTransactionStatus('mainnet', tx.txid),
+    ).rejects.toMatchObject({ status: 409 });
+    await expect(
+      client.hasConfirmedConflict('mainnet', tx.txid, [input]),
+    ).rejects.toMatchObject({ status: 409 });
+    await expect(
+      client.hasConfirmedConflict('testnet', tx.txid, [{ ...input, vout: -1 }]),
+    ).rejects.toMatchObject({ status: 503 });
+    expect(send).not.toHaveBeenCalled();
+  });
+});
+
+describe('EsploraClient.hasConfirmedConflict', () => {
+  it('別取引による承認済み支出だけが競合になる', async () => {
+    send
+      .mockResolvedValueOnce(Response.json({ spent: false }))
+      .mockResolvedValueOnce(
+        Response.json({ spent: true, txid: other, status: confirmed }),
+      );
+    await expect(
+      client.hasConfirmedConflict('testnet', tx.txid, [
+        input,
+        { ...input, vout: 3 },
+      ]),
+    ).resolves.toBe(true);
+    const [url, options] = send.mock.calls[1];
+    expect(url).toBe(
+      'https://explorer.invalid/testnet/api/tx/' + input.txid + '/outspend/3',
+    );
+    expect(options?.redirect).toBe('error');
+    expect(options?.signal).toBeInstanceOf(AbortSignal);
+  });
+  it('自分自身、別の未承認取引、未使用は失敗の根拠にしない', async () => {
+    for (const result of [
+      { spent: false },
+      { spent: true, txid: tx.txid, status: confirmed },
+      { spent: true, txid: other, status: { confirmed: false } },
+    ]) {
+      send.mockResolvedValueOnce(Response.json(result));
+      await expect(
+        client.hasConfirmedConflict('testnet', tx.txid, [input]),
+      ).resolves.toBe(false);
+    }
+  });
+  it('未検出や不正な支出情報、通信障害は503にする', async () => {
+    for (const response of [
+      new Response(null, { status: 404 }),
+      Response.json({ spent: true, txid: other }),
+      Response.json({ spent: true, txid: 'bad', status: confirmed }),
+      Response.json({ spent: false, txid: other, status: confirmed }),
+    ]) {
+      send.mockResolvedValueOnce(response);
+      await expect(
+        client.hasConfirmedConflict('testnet', tx.txid, [input]),
+      ).rejects.toMatchObject({ status: 503 });
+    }
+    send.mockRejectedValueOnce(new DOMException('timeout', 'TimeoutError'));
+    await expect(
+      client.hasConfirmedConflict('testnet', tx.txid, [input]),
+    ).rejects.toMatchObject({ status: 503 });
+  });
+});
