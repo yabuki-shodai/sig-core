@@ -1,0 +1,73 @@
+import { authClient } from "@/clients/auth-client";
+import { transferRequestClient } from "@/clients/transfer-request-client";
+import { walletClient } from "@/clients/wallet-client";
+import { EmptyState, ErrorState, ListPanel, PageHeader, ReloadButton } from "@/components/common";
+import TransferForm from "@/components/transfer-requests/transfer-form";
+import { config } from "@/configs/config";
+import { requireAccessToken } from "@/cookies";
+import { handleCurrentUserError } from "@/errors/auth-error";
+import { handleWalletError } from "@/errors/wallet-error";
+import { formatBtc } from "@/utils/bitcoin";
+import { japanTime } from "@/utils/date-time";
+
+export const metadata = { title: "送金申請 | SigCore" };
+
+export default async function Page() {
+  const token = await requireAccessToken();
+  const user = await authClient.getCurrentUser(token).catch(handleCurrentUserError);
+  const { wallet, error } = await walletClient.get(token).catch((e) => handleWalletError(e, "GET"));
+  if (!user || error)
+    return (
+      <ErrorState
+        title="送金申請を表示できません"
+        message={error ?? "アクセス権限を確認できません。"}
+      />
+    );
+  if (!wallet)
+    return (
+      <EmptyState
+        title="ウォレット未登録"
+        description="ウォレットを登録すると送金申請を利用できます。"
+      />
+    );
+  const rows = await transferRequestClient.list(token, wallet.id).catch((e) => {
+    handleWalletError(e, "GET");
+    return null;
+  });
+  return (
+    <>
+      <PageHeader title="送金申請">
+        <ReloadButton />
+      </PageHeader>
+      <div className="grid gap-6">
+        {user.admin && <TransferForm walletId={wallet.id} network={config.bitcoinNetwork} />}
+        {rows === null ? (
+          <ErrorState title="申請一覧を取得できません" message="再読み込みしてください。" />
+        ) : (
+          <ListPanel
+            title="申請一覧"
+            emptyState={<EmptyState title="送金申請はありません" />}
+            rows={rows.map((row) => ({
+              id: row.id,
+              date: japanTime.format(Date.parse(row.created_at)),
+              user: row.requested_by,
+              destination: row.destination,
+              amount: formatBtc(row.amount_sats),
+              rate: row.fee_rate_sat_vb,
+              status: "申請済み",
+            }))}
+            columns={[
+              { key: "date", label: "申請日時（日本時間）" },
+              { key: "user", label: "申請者" },
+              { key: "amount", label: "送金額（BTC）", align: "right" },
+              { key: "rate", label: "手数料率（sat/vB）", align: "right" },
+              { key: "status", label: "状態" },
+              { key: "destination", label: "送金先アドレス", mono: true },
+              { key: "id", label: "申請ID", mono: true },
+            ]}
+          />
+        )}
+      </div>
+    </>
+  );
+}
