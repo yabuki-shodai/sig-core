@@ -1,0 +1,48 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { parseDetail, validRequest } from "../src/dto/transfer-request.ts";
+
+const row = {
+  wallet_id: "wallet",
+  id: "request",
+  network: "testnet",
+  amount_sats: 1000,
+  fee_rate_sat_vb: 1,
+  requested_by: "admin",
+  created_at: "2026-01-01T00:00:00Z",
+  destination: "dest",
+  status: "pending",
+  plan: null,
+};
+const plan = { id: "plan", network: "testnet", change: null, fee_sats: 250, psbt: "hidden" };
+const parse = (data) => parseDetail(data, "wallet", "request", "testnet");
+
+test("申請一覧は作成済みの状態を許可し、不明な状態を拒否する", () => {
+  assert.ok(validRequest({ ...row, status: "prepared" }, "wallet"));
+  for (const status of ["other", "constructor", null]) {
+    assert.equal(validRequest({ ...row, status }, "wallet"), false);
+  }
+});
+
+test("未作成とお釣りなしを区別し、表示用の案にPSBTを含めない", () => {
+  assert.equal(parse(row).plan, null);
+  const result = parse({ ...row, status: "prepared", plan });
+  assert.deepEqual(result.plan, { id: "plan", fee_sats: 250, change: null });
+});
+
+test("申請やネットワークの不一致、送金案の欠落、不正な金額を拒否する", () => {
+  for (const invalid of [
+    { wallet_id: "other" },
+    { id: "other" },
+    { network: "mainnet" },
+    { status: "prepared" },
+    { plan },
+    { status: "prepared", plan: { ...plan, network: "mainnet" } },
+    { status: "prepared", plan: { ...plan, fee_sats: -1 } },
+    {
+      status: "prepared",
+      plan: { ...plan, change: { address: "change", address_index: 0, value_sats: 0 } },
+    },
+  ])
+    assert.throws(() => parse({ ...row, ...invalid }), SyntaxError);
+});

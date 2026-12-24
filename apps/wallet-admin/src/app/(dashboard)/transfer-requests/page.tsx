@@ -3,6 +3,7 @@ import { transferRequestClient } from "@/clients/transfer-request-client";
 import { walletClient } from "@/clients/wallet-client";
 import { EmptyState, ErrorState, ListPanel, PageHeader, ReloadButton } from "@/components/common";
 import TransferForm from "@/components/transfer-requests/transfer-form";
+import { transferStatuses } from "@/dto/transfer-request";
 import { config } from "@/configs/config";
 import { requireAccessToken } from "@/cookies";
 import { handleCurrentUserError } from "@/errors/auth-error";
@@ -48,10 +49,11 @@ export default async function Page() {
             destination: row.destination,
             amount: formatBtc(row.amount_sats),
             rate: row.fee_rate_sat_vb,
-            status: "申請済み",
+            status: transferStatuses[row.status],
+            href: `/transfer-requests/${row.id}`,
           }))}
           columns={[
-            { key: "date", label: "申請日時（日本時間）" },
+            { key: "date", label: "申請日時（日本時間）", hrefKey: "href" },
             { key: "user", label: "申請者" },
             { key: "amount", label: "送金額（BTC）", align: "right" },
             { key: "rate", label: "手数料率（sat/vB）", align: "right" },

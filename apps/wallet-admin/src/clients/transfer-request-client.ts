@@ -1,5 +1,10 @@
 import { config } from "@/configs/config";
-import type { TransferInput, TransferRequest } from "@/dto/transfer-request";
+import {
+  parseDetail,
+  validRequest,
+  type TransferInput,
+  type TransferRequest,
+} from "@/dto/transfer-request";
 import { backendClient } from "./backend-client";
 
 export class TransferRequestClient {
@@ -12,20 +17,30 @@ export class TransferRequestClient {
       },
     );
     const rows: TransferRequest[] = await response.json();
-    if (
-      !Array.isArray(rows) ||
-      !rows.every(
-        (row) =>
-          row.wallet_id === walletId &&
-          typeof row.destination === "string" &&
-          Number.isSafeInteger(row.amount_sats) &&
-          Number.isSafeInteger(row.fee_rate_sat_vb) &&
-          Number.isFinite(Date.parse(row.created_at)) &&
-          row.status === "pending",
-      )
-    )
-      throw new Error("Invalid transfer request list");
+    if (!Array.isArray(rows) || !rows.every((row) => validRequest(row, walletId)))
+      throw new SyntaxError("Invalid transfer request list");
     return rows;
+  }
+
+  async detail(token: string, walletId: string, requestId: string) {
+    const response = await backendClient.fetch(
+      `/wallets/${encodeURIComponent(walletId)}/transfer-requests/${encodeURIComponent(requestId)}`,
+      { method: "GET", headers: { Authorization: `Bearer ${token}` } },
+    );
+    return parseDetail(await response.json(), walletId, requestId, config.bitcoinNetwork);
+  }
+
+  async prepare(token: string, walletId: string, requestId: string) {
+    await backendClient.fetch(
+      `/wallets/${encodeURIComponent(walletId)}/transfer-requests/${encodeURIComponent(requestId)}/prepare`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "X-Bitcoin-Network": config.bitcoinNetwork,
+        },
+      },
+    );
   }
 
   async create(token: string, walletId: string, input: TransferInput) {

@@ -36,3 +36,22 @@ export async function submitTransfer(walletId: string, form: FormData) {
   revalidatePath("/transfer-requests");
   return null;
 }
+
+export async function prepareTransfer(walletId: string, requestId: string) {
+  const token = await requireAccessToken();
+  if (!(await headers()).get("origin")) return WalletError.InvalidOrigin;
+  if (![walletId, requestId].every((id) => typeof id === "string" && /^[a-z0-9-]+$/i.test(id)))
+    return WalletError.InvalidResponse;
+
+  try {
+    await transferRequestClient.prepare(token, walletId, requestId);
+  } catch (error) {
+    const message = walletMessage(error, "POST /wallets/:id/transfer-requests/:requestId/prepare");
+    if (error instanceof ApiError && error.status === 409 && !error.code)
+      return "送金案を作成できません。利用可能な残高と申請の状態を確認してください。";
+    return message;
+  }
+  revalidatePath("/transfer-requests");
+  revalidatePath(`/transfer-requests/${requestId}`);
+  return null;
+}
