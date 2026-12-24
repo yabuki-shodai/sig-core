@@ -9,8 +9,8 @@
 - [x] [003 送金に使えるUTXOを抽出する](003-spendable-utxos.md)
 - [x] [004 送金先とお釣りの出力スクリプトを作る](004-output-scripts.md)
 - [x] [005 手数料率から手数料総額を見積もる](005-fee-estimation.md)
-- [ ] [006 送金額と手数料を満たす入力を選択する](006-coin-selection.md)
-- [ ] [007 複数申請によるUTXOの二重使用を防ぐ](007-reserve-inputs.md)
+- [x] [006 送金額と手数料を満たす入力を選択する](006-coin-selection.md)
+- [x] [007 複数申請によるUTXOの二重使用を防ぐ](007-reserve-inputs.md)
 - [ ] [008 送金案にお釣りアドレスを割り当てる](008-bind-change.md)
 - [ ] [009 未署名PSBTを生成する](009-build-psbt.md)
 - [ ] [010 申請から送金案を作成して保存する](010-prepare-transfer.md)
@@ -20,7 +20,7 @@
 ## 承認
 
 - [x] [013 業務上の承認条件を決める](013-approval-rules.md)
-- [ ] [014 承認APIに認証と権限確認を実装する](014-approval-auth.md)
+- [x] [014 承認APIに認証と権限確認を実装する](014-approval-auth.md)
 - [ ] [015 承認対象と判断履歴を保存する](015-approval-storage.md)
 - [ ] [016 送金案を承認待ちにする](016-submit-approval.md)
 - [ ] [017 承認待ち一覧と詳細のAPIを作る](017-approval-read.md)
