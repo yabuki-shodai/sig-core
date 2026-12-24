@@ -36,6 +36,8 @@ describe('AppController (e2e)', () => {
   let app: INestApplication<App>;
 
   beforeEach(async () => {
+    vi.stubEnv('APPROVAL_DB_PATH', ':memory:');
+    vi.stubEnv('BITCOIN_NETWORK', 'testnet');
     vi.stubEnv('COGNITO_USER_POOL_ID', 'ap-northeast-1_test');
     vi.stubEnv('COGNITO_CLIENT_ID', 'test');
     vi.stubEnv('APPROVAL_WALLET_TOKEN', 'wallet-token');
@@ -100,6 +102,69 @@ describe('AppController (e2e)', () => {
     await get('/internal/submit', 'wallet-token').expect(401);
     vi.stubEnv('APPROVAL_WALLET_TOKEN', 'a-token');
     await get('/internal/submit', 'a-token').expect(401);
+  });
+
+  it('ウォレットのみが同一内容で再提出でき、不整合な案を拒否する', async () => {
+    const target = {
+      request_id: 'request',
+      wallet_id: 'wallet',
+      requested_by: 'alice',
+      destination: 'tb1qqqqsyqcyq5rqwzqfpg9scrgwpugpzysnl25zw8',
+      amount_sats: 1000,
+      fee_rate_sat_vb: 1,
+      plan: {
+        id: 'plan',
+        network: 'testnet',
+        inputs: [
+          {
+            txid: 'a'.repeat(64),
+            vout: 0,
+            chain: 0,
+            address_index: 0,
+            value_sats: 1200,
+          },
+        ],
+        change: null,
+        fee_sats: 200,
+        psbt: 'cHNidP8A',
+      },
+    };
+    const submit = (body: object, token = 'wallet-token') =>
+      request(app.getHttpServer())
+        .post('/internal/approvals')
+        .auth(token, { type: 'bearer' })
+        .send(body);
+    await submit(target, 'a-token').expect(403);
+    await submit(target, 'user-token').expect(401);
+    await submit({ ...target, request_id: '..' }).expect(400);
+    await submit({ ...target, status: 'approved', decisions: [] }).expect(400);
+    for (const plan of [
+      { ...target.plan, id: '.' },
+      { ...target.plan, id: 'a/b' },
+      {
+        ...target.plan,
+        inputs: [{ ...target.plan.inputs[0], vout: 0xffffffff }],
+      },
+      { ...target.plan, inputs: [{ ...target.plan.inputs[0], extra: true }] },
+      { ...target.plan, extra: 'unexpected' },
+      { ...target.plan, fee_sats: 1 },
+      {
+        ...target.plan,
+        change: { address: 'wrong', address_index: 0, value_sats: 330 },
+      },
+      {
+        ...target.plan,
+        inputs: [...target.plan.inputs, ...target.plan.inputs],
+      },
+      { ...target.plan, psbt: 'invalid' },
+    ])
+      await submit({ ...target, plan }).expect(400);
+    const saved = { ...target, status: 'pending', decisions: [] };
+    await Promise.all([
+      submit(target).expect(200, saved),
+      submit(target).expect(200, saved),
+    ]);
+    await submit({ ...target, requested_by: 'eve' }).expect(409);
   });
 
   afterEach(async () => {

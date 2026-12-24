@@ -66,6 +66,9 @@ importers:
       aws-jwt-verify:
         specifier: ^5.2.1
         version: 5.2.1
+      bitcoin:
+        specifier: workspace:*
+        version: link:../../packages/bitcoin
       reflect-metadata:
         specifier: ^0.2.2
         version: 0.2.2

@@ -1,5 +1,6 @@
+import { ApprovalClient } from '../clients/approval-client.ts';
 import { apiError } from '../errors/api-error.ts';
-import { BadRequestException, Inject, Injectable } from '@nestjs/common';
+import { BadRequestException, ConflictException, Inject, Injectable } from '@nestjs/common';
 import { buildPsbt, isRecipientAddress, outputScript } from 'bitcoin';
 import { randomUUID } from 'node:crypto';
 import { selectCoins } from './coin-selection.ts';
@@ -11,6 +12,7 @@ import { WalletAddresses } from './wallet-addresses.ts';
 @Injectable()
 export class TransferRequests {
   constructor(
+    @Inject(ApprovalClient) private readonly approvals: ApprovalClient,
     @Inject(GetWallet) private readonly getWallet: GetWallet,
     @Inject(WalletAddresses) private readonly addresses: WalletAddresses,
     @Inject(WalletRepository) private readonly repository: WalletRepository,
@@ -29,6 +31,47 @@ export class TransferRequests {
         ? null
         : this.repository.getTransferPlan(wallet.id, requestId);
     return { ...request, network: wallet.network, plan };
+  }
+
+  async submit(id: string, requestId: string, network: string | undefined) {
+    const request = this.detail(id, requestId);
+    if (request.network !== network) throw apiError('NETWORK_MISMATCH');
+    if (request.status === 'awaiting_approval') return request;
+    if (request.status !== 'prepared' || !request.plan || request.plan.network !== network)
+      throw new ConflictException();
+
+    const { plan } = request;
+    await this.approvals.submit({
+      request_id: requestId,
+      wallet_id: request.wallet_id,
+      requested_by: request.requested_by,
+      destination: request.destination,
+      amount_sats: request.amount_sats,
+      fee_rate_sat_vb: request.fee_rate_sat_vb,
+      plan: {
+        id: plan.id,
+        network: plan.network,
+        inputs: plan.inputs.map(({ txid, vout, chain, address_index, value_sats }) => ({
+          txid, vout, chain, address_index, value_sats,
+        })),
+        change: plan.change && {
+          address: plan.change.address,
+          address_index: plan.change.address_index,
+          value_sats: plan.change.value_sats,
+        },
+        fee_sats: plan.fee_sats,
+        psbt: plan.psbt,
+      },
+    });
+    try {
+      this.repository.transitionTransfer(id, requestId, 'prepared', 'awaiting_approval');
+    } catch (error) {
+      // 並行する同じ依頼の受付が先に完了した場合だけ成功として扱う。
+      if (!(error instanceof ConflictException) ||
+        this.repository.getTransfer(id, requestId).status !== 'awaiting_approval')
+        throw error;
+    }
+    return this.detail(id, requestId);
   }
 
   async prepare(id: string, requestId: string, network: string | undefined) {

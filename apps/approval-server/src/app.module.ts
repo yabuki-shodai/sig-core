@@ -1,3 +1,5 @@
+import { InternalApprovals } from './handlers/internal-approvals.js';
+import { ApprovalRepository } from './repositories/approval-repository.js';
 import { APP_GUARD } from '@nestjs/core';
 import { Access } from './auth/access.js';
 import { AuthGuard } from './auth/auth.guard.js';
@@ -19,7 +21,12 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
       serviceId: 'approval-server',
     }),
   ],
-  controllers: [AppController],
-  providers: [AppService, Access, { provide: APP_GUARD, useClass: AuthGuard }],
+  controllers: [AppController, InternalApprovals],
+  providers: [
+    ApprovalRepository,
+    AppService,
+    Access,
+    { provide: APP_GUARD, useClass: AuthGuard },
+  ],
 })
 export class AppModule {}

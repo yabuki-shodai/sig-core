@@ -1,3 +1,4 @@
+import { ApprovalClient } from './clients/approval-client.ts';
 import { ApiKeyGuard } from './auth/api-key.guard.ts';
 import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { HttpErrorFilter } from './errors/http-error-filter.ts';
@@ -46,6 +47,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     { provide: APP_GUARD, useClass: AuthGuard },
     Access,
     CognitoClient,
+    ApprovalClient,
     AppService,
     CreateWallet,
     GetWallet,

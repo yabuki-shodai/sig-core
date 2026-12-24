@@ -458,6 +458,48 @@ describe('Bitcoin wallet registration', () => {
         .set('X-API-Key', 'test-api-key')
         .set('Authorization', 'Bearer ' + role);
 
+    it('承認受付失敗・応答消失後も同じ案で再試行し、並行受付で状態を二重更新しない', async () => {
+      const url = base + '/' + requestId;
+      const submit = (role = 'admin', network = 'testnet') =>
+        prepare(role, url + '/submit').set('X-Bitcoin-Network', network);
+      await submit('reader').expect(403);
+      await submit('admin', 'mainnet').expect(409);
+      await submit().expect(409);
+      fund(20000);
+      const { body: plan } = await prepare().set('X-Bitcoin-Network', 'testnet').expect(200);
+      vi.stubEnv('APPROVAL_API_ORIGIN', 'http://approval.invalid');
+      vi.stubEnv('APPROVAL_WALLET_TOKEN', 'test-wallet');
+      const send = vi.fn(async (_url: string, init: RequestInit & { body: string }) => {
+        const target = JSON.parse(init.body);
+        await new Promise((resolve) => setTimeout(resolve, 15));
+        return Response.json({ ...target, status: 'pending', decisions: [] });
+      });
+      vi.stubGlobal('fetch', send);
+      await submit().expect(503);
+      expect(send).not.toHaveBeenCalled();
+      vi.stubEnv('APPROVAL_API_ORIGIN', 'https://approval.invalid');
+      send.mockRejectedValueOnce(new Error('response lost'));
+      await submit().expect(503);
+      send.mockImplementationOnce(async (_, init) =>
+        Response.json({...JSON.parse(init.body), amount_sats: 1, status: 'pending', decisions: []}),
+      );
+      await submit().expect(409);
+      expect((await read(url, 'admin')).body.status).toBe('prepared');
+      const responses = await Promise.all([submit().expect(200), submit().expect(200)]);
+      expect(responses[0].body).toMatchObject({ status: 'awaiting_approval', plan });
+      expect(responses[1].body).toEqual(responses[0].body);
+      const count = send.mock.calls.length;
+      await submit().expect(200, responses[0].body);
+      expect(send).toHaveBeenCalledTimes(count);
+      for (const [endpoint, init] of send.mock.calls) {
+        expect(endpoint).toBe('https://approval.invalid/internal/approvals');
+        expect(init.redirect).toBe('error');
+        expect(init.headers).toMatchObject({ Authorization: 'Bearer test-wallet' });
+        expect(JSON.parse(init.body)).toMatchObject({request_id:requestId, plan});
+        expect(init.body).toBe(send.mock.calls[0][1].body);
+      }
+    });
+
     it('管理者と閲覧者が作成前後の申請詳細と一覧を確認できる', async () => {
       const url = base + '/' + requestId;
       for (const role of ['admin', 'reader']) {
