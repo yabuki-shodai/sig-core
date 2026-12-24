@@ -19,3 +19,7 @@ output "wallet_create_invoke_arn" {
 output "wallet_key_info_invoke_arn" {
   value = "${local.rest_api_arn}/${var.stage_name}/GET/wallet/key-info"
 }
+
+output "wallet_sign_invoke_arn" {
+  value = var.signing == null ? null : "${local.rest_api_arn}/${var.stage_name}/POST/wallet/sign"
+}
