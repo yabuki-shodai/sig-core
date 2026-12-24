@@ -75,6 +75,7 @@ export class TransferRequests {
   async sign(id: string, requestId: string, network: string | undefined) {
     const request = this.detail(id, requestId);
     if (request.network !== network) throw apiError('NETWORK_MISMATCH');
+    if (request.status === 'signed') return request;
     if (request.status !== 'approved' && request.status !== 'signing')
       throw new ConflictException();
     const { a, b } = this.repository.get(id);
@@ -129,7 +130,7 @@ export class TransferRequests {
     if (!Number.isSafeInteger(fee_rate_sat_vb) || fee_rate_sat_vb <= 0)
       throw new BadRequestException('Invalid fee rate');
     const request = this.repository.createTransfer(wallet.id, username, input);
-    return { ...request, signatures: { A: 'pending', B: 'pending' } };
+    return this.repository.getTransfer(wallet.id, request.id);
   }
 }
 

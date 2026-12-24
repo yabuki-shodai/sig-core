@@ -145,7 +145,18 @@ describe('送金申請の保存', () => {
     repo.transitionTransfer('w', 'r', 'prepared', 'awaiting_approval');
     repo.transitionTransfer('w', 'r', 'awaiting_approval', 'approved');
     repo.transitionTransfer('w', 'r', 'approved', 'signing');
-    repo.transitionTransfer('w', 'r', 'signing', 'signed');
+    const transaction = { txid: 'b'.repeat(64), raw_tx: '0100' };
+    expect(() => repo.saveTransaction('w', 'r', plan.id, transaction)).toThrow(ConflictException);
+    expect(repo.getTransfer('w', 'r').status).toBe('signing');
+    expect(repo.getTransaction(plan.id)).toBeUndefined();
+    for (const slot of ['A', 'B'] as const) {
+      repo.saveSignature('r', plan.id, slot, {
+        request_id: 'r', plan_id: plan.id, signer_id: slot, signatures: [],
+      });
+    }
+    repo.saveTransaction('w', 'r', plan.id, transaction);
+    expect(other.getTransaction(plan.id)).toEqual(transaction);
+    expect(() => other.saveTransaction('w', 'r', plan.id, transaction)).toThrow(ConflictException);
     repo.transitionTransfer('w', 'r', 'signed', 'broadcasting');
     repo.transitionTransfer('w', 'r', 'broadcasting', 'broadcast_unknown');
     expect(other.unreservedInputs(plan.inputs)).toEqual([]);

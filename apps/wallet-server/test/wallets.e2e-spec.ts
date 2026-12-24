@@ -637,15 +637,49 @@ describe('Bitcoin wallet registration', () => {
       await sign().expect(503);
       expect((await read(base, 'reader')).body[0].signatures).toEqual(partial.signatures);
 
+      const fault = new DatabaseSync(path);
+      try {
+        fault.exec(`CREATE TRIGGER fail_finalize BEFORE INSERT ON transfer_transactions
+                    BEGIN SELECT RAISE(ABORT, 'save failed'); END;`);
+        await Promise.all([sign().expect(500), sign().expect(500)]);
+        expect((await read(url, 'reader')).body).toMatchObject({
+          status: 'signing', txid: null, signatures: { A: 'signed', B: 'signed' },
+        });
+        expect(fault.prepare('SELECT * FROM transfer_transactions').all()).toEqual([]);
+        fault.exec('DROP TRIGGER fail_finalize');
+        const replace = fault.prepare("UPDATE transfer_signatures SET response=? WHERE slot='B'");
+        replace.run(JSON.stringify({ ...signedB, signatures: signedA.signatures }));
+        await sign().expect(409);
+        expect((await read(url, 'reader')).body.status).toBe('signing');
+        replace.run(JSON.stringify(signedB));
+      } finally {
+        fault.close();
+      }
       const results = await Promise.all([sign().expect(200), sign().expect(200)]);
+      const beforeRetry = approve.mock.calls.length;
+      await sign().expect(200, results[0].body);
+      expect(approve).toHaveBeenCalledTimes(beforeRetry);
       for (const result of results) {
-        expect(result.body.signatures).toEqual({ A: 'signed', B: 'signed' });
+        expect(result.body).toMatchObject({
+          status: 'signed', txid: expect.stringMatching(/^[a-f0-9]{64}$/),
+          broadcast_at: null, confirmations: 0, plan,
+          signatures: { A: 'signed', B: 'signed' },
+        });
+        expect(result.body).not.toHaveProperty('raw_tx');
         expect(result.text).not.toContain(signedB.signatures[0].signature);
       }
       expect(signerA).toHaveBeenCalledTimes(1);
       expect(signerB).toHaveBeenCalledTimes(4);
       const db = new DatabaseSync(path, { readOnly: true });
       try {
+        const transaction = db.prepare('SELECT * FROM transfer_transactions').all();
+        expect(transaction).toEqual([{
+          plan_id: plan.id, txid: results[0].body.txid, raw_tx: expect.stringMatching(/^[0-9a-f]+$/),
+          broadcast_at: null, confirmations: 0,
+        }]);
+        const list = await read(base, 'reader').expect(200);
+        expect(list.body[0].txid).toBe(results[0].body.txid);
+        expect(list.body[0]).not.toHaveProperty('raw_tx');
         const rows = db.prepare('SELECT response FROM transfer_signatures WHERE plan_id=? ORDER BY slot').all(plan.id);
         expect(rows.map((row) => JSON.parse(String(row.response)))).toEqual([signedA, signedB]);
       } finally {

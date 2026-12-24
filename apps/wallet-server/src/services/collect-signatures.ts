@@ -1,5 +1,5 @@
 import { ConflictException, Inject, Injectable } from '@nestjs/common';
-import { verifyPartialSignatures } from 'bitcoin';
+import { finalizeTransaction, verifyPartialSignatures } from 'bitcoin';
 import type { SigningRequest, SigningResponse } from 'types';
 import { ApprovalClient } from '../clients/approval-client.ts';
 import { SignerClient } from '../clients/signer-client.ts';
@@ -36,6 +36,7 @@ export class CollectSignatures {
     if (approval.status !== 'approved') throw new ConflictException();
 
     const { status } = this.repository.getTransfer(wallet_id, request_id);
+    if (status === 'signed') return;
     if (status === 'approved')
       this.repository.transitionTransfer(wallet_id, request_id, 'approved', 'signing');
     else if (status !== 'signing') throw new ConflictException();
@@ -49,6 +50,15 @@ export class CollectSignatures {
     for (const result of results) {
       if (result.status === 'rejected') throw result.reason;
     }
+
+    const signatures = this.repository.getSignatures(plan.id);
+    let transaction: { txid: string; raw_tx: string };
+    try {
+      transaction = finalizeTransaction(request, signatures);
+    } catch {
+      throw new ConflictException('Invalid signed transaction');
+    }
+    this.repository.saveTransaction(wallet_id, request_id, plan.id, transaction);
   }
 
   private async collectSlot(request: SigningRequest, slot: 'A' | 'B') {

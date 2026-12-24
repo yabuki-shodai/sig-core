@@ -46,6 +46,13 @@ const schema = (network: ReturnType<typeof bitcoinNetwork>) => `
     signer_id TEXT GENERATED ALWAYS AS (json_extract(response, '$.signer_id')),
     PRIMARY KEY(plan_id,slot), UNIQUE(plan_id,signer_id)
   ) STRICT;
+  CREATE TABLE IF NOT EXISTS transfer_transactions (
+    plan_id TEXT PRIMARY KEY REFERENCES transfer_plans(id),
+    txid TEXT NOT NULL UNIQUE CHECK(length(txid)=64 AND txid NOT GLOB '*[^0-9a-f]*'),
+    raw_tx TEXT NOT NULL CHECK(length(raw_tx)>0 AND length(raw_tx)%2=0 AND raw_tx NOT GLOB '*[^0-9a-f]*'),
+    broadcast_at TEXT,
+    confirmations INTEGER NOT NULL DEFAULT 0 CHECK(confirmations>=0)
+  ) STRICT;
   CREATE TABLE IF NOT EXISTS reserved_inputs (
     network TEXT NOT NULL CHECK(network='${network}'),
     txid TEXT NOT NULL CHECK(length(txid)=64 AND txid NOT GLOB '*[^0-9a-f]*'),
@@ -84,11 +91,12 @@ const schema = (network: ReturnType<typeof bitcoinNetwork>) => `
 
 // 一覧と詳細は署名の有無だけを取得し、署名データを応答に含めない。
 const transferQuery = `
-  SELECT r.*,
+  SELECT r.*, t.txid, t.broadcast_at, COALESCE(t.confirmations, 0) AS confirmations,
     CASE WHEN a.slot IS NULL THEN 'pending' WHEN a.response IS NULL THEN 'failed' ELSE 'signed' END AS slot_a,
     CASE WHEN b.slot IS NULL THEN 'pending' WHEN b.response IS NULL THEN 'failed' ELSE 'signed' END AS slot_b
   FROM transfer_requests r
   LEFT JOIN transfer_plans p ON p.request_id=r.id
+  LEFT JOIN transfer_transactions t ON t.plan_id=p.id
   LEFT JOIN transfer_signatures a ON a.plan_id=p.id AND a.slot='A'
   LEFT JOIN transfer_signatures b ON b.plan_id=p.id AND b.slot='B'
 `;
@@ -97,6 +105,9 @@ function withSignatures(row: Record<string, unknown>) {
   const { slot_a, slot_b, ...request } = row;
   return { ...request, signatures: { A: slot_a, B: slot_b } } as TransferRequest & {
     signatures: Record<'A' | 'B', 'pending' | 'failed' | 'signed'>;
+    txid: string | null;
+    broadcast_at: string | null;
+    confirmations: number;
   };
 }
 
@@ -180,6 +191,37 @@ export class WalletRepository implements OnModuleDestroy {
     if (!result.changes) throw new ConflictException('Transfer status changed');
   }
 
+  getTransaction(planId: string) {
+    return this.db
+      .prepare('SELECT txid, raw_tx FROM transfer_transactions WHERE plan_id=?')
+      .get(planId) as { txid: string; raw_tx: string } | undefined;
+  }
+
+  saveTransaction(
+    walletId: string,
+    requestId: string,
+    planId: string,
+    transaction: { txid: string; raw_tx: string },
+  ) {
+    const db = this.db;
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      this.updateStatus(walletId, requestId, 'signing', 'signed');
+      const result = db.prepare(`
+        INSERT INTO transfer_transactions(plan_id, txid, raw_tx)
+        SELECT p.id, ?, ? FROM transfer_plans p
+        WHERE p.id=? AND p.request_id=? AND (
+          SELECT count(*) FROM transfer_signatures WHERE plan_id=p.id AND response IS NOT NULL
+        )=2
+      `).run(transaction.txid, transaction.raw_tx, planId, requestId);
+      if (!result.changes) throw new ConflictException('Missing signed plan');
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
   getTransferPlan(walletId: string, requestId: string): TransferPlan | null {
     const row = this.db
       .prepare(
@@ -239,8 +281,8 @@ export class WalletRepository implements OnModuleDestroy {
     from: TransferStatus,
     to: TransferStatus,
   ) {
-    // prepared への遷移は送金案の保存と同時に行う。
-    if (from === 'pending' || !canTransitionTransfer(from, to))
+    // 送金案と確定取引はそれぞれの保存処理で状態も更新する。
+    if (to === 'prepared' || to === 'signed' || !canTransitionTransfer(from, to))
       throw new ConflictException('Invalid transfer transition');
     this.updateStatus(walletId, requestId, from, to);
   }
