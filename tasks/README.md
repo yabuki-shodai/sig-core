@@ -53,6 +53,6 @@
 
 - [ ] [036 Testnetで実入金と残高反映を確認する](036-verify-deposit.md)
 - [ ] [037 Testnetで申請から着金確認まで通す](037-transfer-e2e.md)
-- [ ] [038 異常時に送金が成立しないことを確認する](038-transfer-failures.md)
+- [x] [038 異常時に送金が成立しないことを確認する](038-transfer-failures.md)
 - [x] [039 復旧に必要なデータと手順を整理する](039-recovery-procedure.md)
 - [ ] [040 本番入金前に復旧試験を実施する](040-recovery-drill.md)
