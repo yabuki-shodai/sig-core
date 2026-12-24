@@ -250,7 +250,9 @@ export class WalletRepository implements OnModuleDestroy {
   // 同時に発行された場合も、採番と保存を同じ書き込みトランザクションで行う。
   addChangeAddress(id: string, derive: (index: number) => string) {
     const db = this.db;
-    db.exec('BEGIN IMMEDIATE');
+    // 送金案の作成中は、入力予約と同じトランザクションで採番する。
+    const standalone = !db.isTransaction;
+    if (standalone) db.exec('BEGIN IMMEDIATE');
     try {
       const row = db
         .prepare(
@@ -262,10 +264,10 @@ export class WalletRepository implements OnModuleDestroy {
       db.prepare(
         'INSERT INTO wallet_addresses(wallet_id, chain, address_index, address) VALUES(?,1,?,?)',
       ).run(id, index, address);
-      db.exec('COMMIT');
+      if (standalone) db.exec('COMMIT');
       return { chain: 1 as const, address_index: index, address };
     } catch (error) {
-      db.exec('ROLLBACK');
+      if (standalone) db.exec('ROLLBACK');
       throw error;
     }
   }
