@@ -54,4 +54,4 @@ export function multisigAddress(a: KeyInfo, b: KeyInfo, chain: 0 | 1, index: num
   return bech32.encode(a.network === "mainnet" ? "bc" : "tb", [0, ...bech32.toWords(program)]);
 }
 
-export { isRecipientAddress } from "./address.ts";
+export { isRecipientAddress, outputScript } from "./address.ts";
