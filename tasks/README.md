@@ -37,8 +37,8 @@
 - [x] [025 SignerでPSBTと送金案の一致を確認する](025-signer-transaction.md)
 - [x] [026 Signerごとに部分署名を作成する](026-partial-signature.md)
 - [x] [027 Signer A・Bの署名APIを公開する](027-signer-api.md)
-- [ ] [028 承認済み送金案の署名を収集する](028-collect-signatures.md)
-- [ ] [029 両署名を検証して取引を確定する](029-finalize-transaction.md)
+- [x] [028 承認済み送金案の署名を収集する](028-collect-signatures.md)
+- [x] [029 両署名を検証して取引を確定する](029-finalize-transaction.md)
 - [ ] [030 管理画面に実際の署名進捗を表示する](030-signature-view.md)
 
 ## 送信と状態管理
