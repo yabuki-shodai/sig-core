@@ -1,3 +1,4 @@
+import { EsploraClient } from '../src/clients/esplora-client.ts';
 import { CognitoClient } from '../src/clients/cognito-client.ts';
 import { CognitoJwtVerifier } from 'aws-jwt-verify';
 import type { INestApplication } from '@nestjs/common';
@@ -88,12 +89,16 @@ describe('Bitcoin wallet registration', () => {
         };
       },
     } as unknown as ReturnType<typeof CognitoJwtVerifier.create>);
+    await startApp();
+  });
+
+  async function startApp() {
     const module = await Test.createTestingModule({
       imports: [AppModule],
     }).compile();
     app = module.createNestApplication();
     await app.init();
-  });
+  }
 
   afterEach(async () => {
     await app.close();
@@ -392,6 +397,7 @@ describe('Bitcoin wallet registration', () => {
     let path: string;
     let base: string;
     let requestId: string;
+    let broadcastSpy: ReturnType<typeof vi.spyOn>;
     const prepare = (role = 'admin', url = base + '/' + requestId + '/prepare') =>
       request(app.getHttpServer())
         .post(url)
@@ -399,6 +405,7 @@ describe('Bitcoin wallet registration', () => {
         .set('Authorization', 'Bearer ' + role);
 
     beforeEach(async () => {
+      broadcastSpy = vi.spyOn(EsploraClient.prototype, 'broadcast');
       dbDir = mkdtempSync(join(tmpdir(), 'sig-transfer-'));
       path = join(dbDir, 'wallet.sqlite');
       vi.stubEnv('WALLET_DB_PATH', path);
@@ -436,6 +443,20 @@ describe('Bitcoin wallet registration', () => {
       vi.stubGlobal('fetch', async (url: string) =>
         Response.json(responses[new URL(url).pathname]),
       );
+    }
+
+    function expectReserved(id: string) {
+      const db = new DatabaseSync(path, { readOnly: true });
+      try {
+        expect(db.prepare('SELECT request_id FROM reserved_inputs').all()).toEqual([{ request_id: id }]);
+      } finally {
+        db.close();
+      }
+    }
+
+    async function expectBlocked(url: string) {
+      await prepare('admin', url + '/broadcast').set('X-Bitcoin-Network', 'testnet').expect(409);
+      expect(broadcastSpy).not.toHaveBeenCalled();
     }
 
     function expectPending() {
@@ -544,6 +565,11 @@ describe('Bitcoin wallet registration', () => {
       get.mockImplementation(async () => Response.json({ ...target, status, decisions }));
       const results = await Promise.all([sync().expect(200), sync().expect(200)]);
       for (const result of results) expect(result.body.status).toBe(status);
+      if (status === 'rejected') {
+        await prepare('admin', url + '/sign').set('X-Bitcoin-Network', 'testnet').expect(409);
+        await expectBlocked(url);
+        await read(url, 'reader').expect(200, results[0].body);
+      }
       const count = get.mock.calls.length;
       await sync().expect(200, results[0].body);
       expect(get).toHaveBeenCalledTimes(count);
@@ -562,6 +588,28 @@ describe('Bitcoin wallet registration', () => {
       } finally {
         db.close();
       }
+    });
+
+    it('同じUTXOを取り合う申請は再試行しても一方だけが予約を保持する', async () => {
+      fund(10400);
+      const { body: other } = await prepare('admin', base)
+        .set('X-Bitcoin-Network', 'testnet')
+        .send({ destination: multisigAddress(a, b, 0, 1), amount_sats: 10000, fee_rate_sat_vb: 2 })
+        .expect(201);
+      const create = (id: string) =>
+        prepare('admin', base + '/' + id + '/prepare').set('X-Bitcoin-Network', 'testnet');
+      const ids = [requestId, other.id];
+      const results = await Promise.all(ids.map(create));
+      expect(results.map((r) => r.status).sort((x, y) => x - y)).toEqual([200, 409]);
+      const winner = results.findIndex((r) => r.status === 200);
+      const loser = ids[1 - winner];
+      await create(ids[winner]).expect(200, results[winner].body);
+      await create(loser).expect(409);
+      await expectBlocked(base + '/' + loser);
+      expect((await read(base + '/' + loser, 'reader')).body).toMatchObject({
+        status: 'pending', plan: null, txid: null,
+      });
+      expectReserved(ids[winner]);
     });
 
     async function approvedTransfer() {
@@ -622,6 +670,25 @@ describe('Bitcoin wallet registration', () => {
       return { url, sign, plan, approve, target, signedA, signedB, signerA, signerB };
     }
 
+    it('承認後に申請額が変わると再試行しても署名も送信も行わない', async () => {
+      const { url, sign, signerA, signerB } = await approvedTransfer();
+      const db = new DatabaseSync(path);
+      try {
+        db.prepare('UPDATE transfer_requests SET amount_sats=amount_sats+1 WHERE id=?').run(requestId);
+      } finally {
+        db.close();
+      }
+      await sign().expect(409);
+      await sign().expect(409);
+      await expectBlocked(url);
+      expect(signerA).not.toHaveBeenCalled();
+      expect(signerB).not.toHaveBeenCalled();
+      expect((await read(url, 'reader')).body).toMatchObject({
+        status: 'approved', signatures: { A: 'pending', B: 'pending' }, txid: null,
+      });
+      expectReserved(requestId);
+    });
+
     it('承認再照合後に不足分だけ署名を取得し、重複・誤署名・並行操作を処理する', async () => {
       const { url, sign, plan, approve, target, signedA, signedB, signerA, signerB } =
         await approvedTransfer();
@@ -636,6 +703,8 @@ describe('Bitcoin wallet registration', () => {
       await sign().expect(503);
       const partial = (await read(url, 'reader').expect(200)).body;
       expect(partial).toMatchObject({ status: 'signing', signatures: { A: 'signed', B: 'failed' } });
+      await expectBlocked(url);
+      expectReserved(requestId);
       expect(JSON.stringify(partial)).not.toContain(signedA.signatures[0].signature);
       signerB.mockReturnValueOnce(Response.json(signedA));
       await sign().expect(503);
@@ -712,6 +781,8 @@ describe('Bitcoin wallet registration', () => {
           const stored = db.prepare('SELECT raw_tx FROM transfer_transactions').get();
           vi.stubGlobal('fetch', async (endpoint: string, init: RequestInit) => {
             if (endpoint.startsWith('https://approval.invalid/')) return approve();
+            if (endpoint === 'https://explorer.invalid/tx/' + signed.txid && init.method !== 'POST')
+              return Response.json({ txid: signed.txid, status: { confirmed: false } });
             expect(endpoint).toBe('https://explorer.invalid/tx');
             expect(init.method).toBe('POST');
             expect(init.body).toBe(stored?.raw_tx);
@@ -752,6 +823,19 @@ describe('Bitcoin wallet registration', () => {
           expect(db.prepare('SELECT * FROM reserved_inputs').all()).toHaveLength(1);
         } finally {
           db.close();
+        }
+        if (expectedStatus === 'broadcast_unknown') {
+          await app.close();
+          await startApp();
+          expect((await read(url, 'reader')).body).toMatchObject({
+            status: 'broadcast_unknown', txid: signed.txid, broadcast_at: null,
+          });
+          await broadcast().expect(409);
+          const result = await prepare('admin', url + '/refresh').set('X-Bitcoin-Network', 'testnet').expect(200);
+          expect(result.body).toMatchObject({ status: 'broadcast', txid: signed.txid });
+          await broadcast().expect(409);
+          expect(broadcastSpy).toHaveBeenCalledTimes(1);
+          expectReserved(requestId);
         }
       },
     );
