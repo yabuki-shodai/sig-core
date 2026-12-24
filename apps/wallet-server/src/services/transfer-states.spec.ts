@@ -14,7 +14,9 @@ describe('canTransitionTransfer', () => {
     ['broadcasting', 'broadcast_unknown'],
     ['broadcasting', 'broadcast'],
     ['broadcast_unknown', 'broadcast'],
-    ['broadcast_unknown', 'broadcasting'],
+    ['broadcast_unknown', 'confirmed'],
+    ['broadcasting', 'confirmed'],
+    ['confirmed', 'failed'],
     ['broadcast', 'confirmed'],
     ['confirmed', 'broadcast'],
   ] as const)('%s から %s に進める', (from, to) => {
@@ -31,6 +33,7 @@ describe('canTransitionTransfer', () => {
     ['signing', 'broadcasting'],
     ['broadcasting', 'broadcasting'],
     ['broadcast_unknown', 'pending'],
+    ['broadcast_unknown', 'broadcasting'],
     ['broadcast', 'broadcasting'],
     ['confirmed', 'broadcasting'],
     ['failed', 'broadcasting'],

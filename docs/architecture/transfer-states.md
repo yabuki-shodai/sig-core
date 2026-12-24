@@ -13,11 +13,17 @@
 | `signing` | wallet-server が両署名を検証し、承認内容と一致する取引を確定する | `signed` |
 | `signed` | wallet-server が確定済み取引と txid を保存し、送信を開始する | `broadcasting` |
 | `broadcasting` | wallet-server が応答消失や再起動で受理の有無を判定できない | `broadcast_unknown` |
-| `broadcast_unknown` | wallet-server が txid を照会したうえで同一の確定済み取引を再送する | `broadcasting` |
 | `broadcasting`、`broadcast_unknown` | wallet-server が応答または txid の照会で受理を確認する | `broadcast` |
-| `broadcast` | wallet-server がブロックへの取り込みを確認する | `confirmed` |
+| `broadcasting`、`broadcast_unknown`、`broadcast` | wallet-server がブロックへの取り込みを確認する | `confirmed` |
 | `confirmed` | wallet-server がチェーン再編成で同じ取引の承認数がゼロに戻ったことを確認する | `broadcast` |
-| `signing`、`broadcasting`、`broadcast_unknown`、`broadcast` | wallet-server が同じ案で続行できない恒久的な失敗を確認する | `failed` |
+| `signing`、`broadcasting` | wallet-server が同じ案で続行できない恒久的な失敗を確認する | `failed` |
+| `broadcasting`、`broadcast_unknown`、`broadcast`、`confirmed` | 対象 txid が未検出で、同じ入力を使う別取引がブロックに取り込まれたことを確認する | `failed` |
+
+## 送信後の照会
+
+管理者が `POST /refresh` で保存済みの txid を照会する。受理の初回確認日時を保持し、ブロックに取り込まれた時点で承認数を「最新の高さ − 取り込み時の高さ ＋ 1」に更新する。再編成で承認数が減ることもある。未承認に戻るか、競合確定で失敗した場合は 0 に戻す。照会中に別の処理で状態や承認数が変わった場合は、後から届いた結果で上書きしない。
+
+一時的な未検出や照会障害では直前の状態と承認数を維持する。送信結果が判明するまで照会を続ける。再送用の API や自動再送処理は提供しない。
 
 ## 再試行と終了
 

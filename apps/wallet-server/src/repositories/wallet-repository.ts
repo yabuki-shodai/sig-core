@@ -254,6 +254,38 @@ export class WalletRepository implements OnModuleDestroy {
     }
   }
 
+  recordRefresh(
+    walletId: string,
+    requestId: string,
+    txid: string,
+    previous: { status: TransferStatus; confirmations: number },
+    result: number | 'failed',
+  ) {
+    const db = this.db;
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const current = this.getTransfer(walletId, requestId);
+      if (current.txid !== txid) throw new ConflictException('Transaction mismatch');
+      // 別の照会が更新した状態や承認数を遅れて届いた結果で上書きしない。
+      if (current.status !== previous.status || current.confirmations !== previous.confirmations) {
+        db.exec('COMMIT');
+        return;
+      }
+      const next = result === 'failed' ? 'failed' : result > 0 ? 'confirmed' : 'broadcast';
+      if (current.status !== next)
+        this.transitionTransfer(walletId, requestId, current.status, next);
+
+      db.prepare(`
+        UPDATE transfer_transactions SET broadcast_at=COALESCE(broadcast_at, ?), confirmations=?
+        WHERE txid=?
+      `).run(result === 'failed' ? null : new Date().toISOString(), result === 'failed' ? 0 : result, txid);
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
   getTransferPlan(walletId: string, requestId: string): TransferPlan | null {
     const row = this.db
       .prepare(

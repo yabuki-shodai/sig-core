@@ -779,6 +779,7 @@ describe('Bitcoin wallet registration', () => {
           lookup.mockResolvedValueOnce(new Response(null, { status: 503 }));
           await refresh().expect(503);
           lookup.mockResolvedValueOnce(new Response(null, { status: 404 }));
+          lookup.mockResolvedValueOnce(Response.json({ spent: false }));
           expect((await refresh().expect(200)).body).toMatchObject({
             status: state, txid: signed.txid, broadcast_at: null,
           });
@@ -790,7 +791,9 @@ describe('Bitcoin wallet registration', () => {
           await refresh().expect(200, body);
           for (const call of lookup.mock.calls) {
             expect(call).toEqual([
-              'https://explorer.invalid/tx/' + signed.txid,
+              expect.stringMatching(new RegExp(
+                '^https://explorer[.]invalid/tx/(' + signed.txid + '|' + signed.plan.inputs[0].txid + '/outspend/0)$',
+              )),
               expect.not.objectContaining({ method: 'POST' }),
             ]);
           }
@@ -827,6 +830,87 @@ describe('Bitcoin wallet registration', () => {
         const { body } = await Promise.resolve(post('refresh').expect(200)).finally(finish);
         expect(body.status).toBe('broadcast');
         expect(await broadcast).toEqual(body);
+      },
+    );
+
+    it.each(['broadcasting', 'broadcast_unknown'])(
+      '%s から承認数と再編成を追跡し、別の取引による使用確定時だけ失敗にする',
+      async (state) => {
+        const { url, sign } = await approvedTransfer();
+        const { body: signed } = await sign().expect(200);
+        const { txid } = signed;
+        const refresh = () => prepare('admin', url + '/refresh').set('X-Bitcoin-Network', 'testnet');
+        const db = new DatabaseSync(path);
+        try {
+          db.prepare('UPDATE transfer_requests SET status=? WHERE id=?').run(state, requestId);
+          const mined = () => Response.json({ txid, status: { confirmed: true, block_height: 100 } });
+          const lookup = vi.fn(async () => mined());
+          const tip = vi.fn(() => Response.json(100));
+          vi.stubGlobal('fetch', async (endpoint: string) =>
+            endpoint.endsWith('/blocks/tip/height') ? tip() : lookup(),
+          );
+          const { body: confirmed } = await refresh().expect(200);
+          expect(confirmed).toMatchObject({
+            status: 'confirmed', confirmations: 1, broadcast_at: expect.any(String),
+          });
+          tip.mockReturnValueOnce(Response.json(102));
+          expect((await refresh().expect(200)).body.confirmations).toBe(3);
+
+          // 古い照会の未承認応答が後着しても、新しい確定結果を維持する。
+          let started!: () => void;
+          let release!: () => void;
+          const waiting = new Promise<void>((resolve) => { started = resolve; });
+          const ready = new Promise<void>((resolve) => { release = resolve; });
+          lookup.mockImplementationOnce(async () => {
+            started();
+            await ready;
+            return Response.json({ txid, status: { confirmed: false } });
+          });
+          const previous = refresh().expect(200).then((response) => response.body);
+          await waiting;
+          tip.mockReturnValueOnce(Response.json(103));
+          const latest = await Promise.resolve(refresh().expect(200)).finally(release);
+          expect(latest.body.confirmations).toBe(4);
+          expect(await previous).toEqual(latest.body);
+
+          for (const invalid of [99, 101.5, '102']) {
+            tip.mockReturnValueOnce(Response.json(invalid));
+            await refresh().expect(503);
+            await read(url, 'reader').expect(200, latest.body);
+          }
+          // 後発の照会が失敗しただけなら、先発の正常な再編成結果を反映する。
+          const inFlight = new Promise<void>((resolve) => { started = resolve; });
+          const resume = new Promise<void>((resolve) => { release = resolve; });
+          lookup.mockImplementationOnce(async () => {
+            started();
+            await resume;
+            return Response.json({ txid, status: { confirmed: false } });
+          });
+          const unconfirmed = refresh().expect(200).then((response) => response.body);
+          await inFlight;
+          lookup.mockResolvedValueOnce(new Response(null, { status: 503 }));
+          await Promise.resolve(refresh().expect(503)).finally(release);
+          expect(await unconfirmed).toMatchObject({
+            status: 'broadcast', confirmations: 0, broadcast_at: confirmed.broadcast_at,
+          });
+          await refresh().expect(200, confirmed);
+          const missing = () => new Response(null, { status: 404 });
+          lookup.mockResolvedValueOnce(missing()).mockResolvedValueOnce(Response.json({
+            spent: true, txid: 'b'.repeat(64), status: { confirmed: false },
+          }));
+          await refresh().expect(200, confirmed);
+          lookup.mockResolvedValueOnce(missing()).mockResolvedValueOnce(Response.json({
+            spent: true, txid: 'b'.repeat(64), status: { confirmed: true, block_height: 101 },
+          }));
+          const failed = await refresh().expect(200);
+          expect(failed.body).toMatchObject({
+            status: 'failed', confirmations: 0, txid, broadcast_at: confirmed.broadcast_at,
+          });
+          expect(db.prepare('SELECT * FROM reserved_inputs').all()).toHaveLength(1);
+          await refresh().expect(409);
+        } finally {
+          db.close();
+        }
       },
     );
 

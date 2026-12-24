@@ -8,10 +8,10 @@ const transitions: Record<TransferStatus, readonly TransferStatus[]> = {
   rejected: [],
   signing: ['signed', 'failed'],
   signed: ['broadcasting'],
-  broadcasting: ['broadcast', 'broadcast_unknown', 'failed'],
-  broadcast_unknown: ['broadcast', 'broadcasting', 'failed'],
+  broadcasting: ['broadcast', 'broadcast_unknown', 'confirmed', 'failed'],
+  broadcast_unknown: ['broadcast', 'confirmed', 'failed'],
   broadcast: ['confirmed', 'failed'],
-  confirmed: ['broadcast'],
+  confirmed: ['broadcast', 'failed'],
   failed: [],
 };
 

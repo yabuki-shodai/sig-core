@@ -132,14 +132,27 @@ export class TransferRequests {
   async refresh(id: string, requestId: string, network: string | undefined) {
     const request = this.detail(id, requestId);
     if (request.network !== network) throw apiError('NETWORK_MISMATCH');
-    if (request.status === 'broadcast' || request.status === 'confirmed') return request;
     if (
-      (request.status !== 'broadcasting' && request.status !== 'broadcast_unknown') ||
+      !['broadcasting', 'broadcast_unknown', 'broadcast', 'confirmed'].includes(request.status) ||
       !request.txid || !request.plan || request.plan.network !== network
     ) throw new ConflictException();
 
-    const status = await this.esplora.getTransactionStatus(request.network, request.txid);
-    if (status) this.repository.recordBroadcast(id, requestId, request.plan.id, request.txid);
+    const { txid, plan } = request;
+    const status = await this.esplora.getTransactionStatus(request.network, txid);
+    if (!status) {
+      if (await this.esplora.hasConfirmedConflict(request.network, txid, plan.inputs))
+        this.repository.recordRefresh(id, requestId, txid, request, 'failed');
+    } else {
+      let confirmations = 0;
+      if (status.confirmed) {
+        const tip = await this.esplora.getBlockHeight();
+        if (!Number.isSafeInteger(tip) || tip < status.block_height)
+          throw apiError('EXPLORER_UNAVAILABLE');
+        confirmations = tip - status.block_height + 1;
+        if (!Number.isSafeInteger(confirmations)) throw apiError('EXPLORER_UNAVAILABLE');
+      }
+      this.repository.recordRefresh(id, requestId, txid, request, confirmations);
+    }
     return this.detail(id, requestId);
   }
 
