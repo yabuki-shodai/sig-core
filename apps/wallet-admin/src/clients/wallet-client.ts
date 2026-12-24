@@ -1,14 +1,15 @@
-import { redirect, unstable_rethrow } from "next/navigation";
+import { ApiError } from "@/errors/api-error";
 import {
   isTransactionId,
   parseWalletBalance,
   isSnapshot,
+  type Snapshot,
   parseWalletTransactions,
 } from "@/dto/wallet-balance-response";
 import { config } from "@/configs/config";
 import { parseWallet, parseWalletList, type Result, type Wallet } from "@/dto/wallet-response";
 import { backendClient } from "./backend-client";
-import { WalletHttpError } from "@/errors/wallet-error";
+import { WalletError, walletMessage } from "@/errors/wallet-error";
 
 export class WalletClient {
   async get(token: string): Promise<Result> {
@@ -16,40 +17,46 @@ export class WalletClient {
       method: "GET",
       headers: { Authorization: `Bearer ${token}`, "X-Bitcoin-Network": config.bitcoinNetwork },
     });
-    if (!response.ok) throw new WalletHttpError(response.status);
 
     const wallets: unknown = await response.json();
     const result = parseWalletList(wallets, config.bitcoinNetwork);
-    if (result.error) console.error("[wallet-admin] GET /wallets failed:", result.error);
+    if (result.error) console.error("[wallet-admin] GET /wallets", response.status);
     return result;
   }
 
   async getBalance(token: string, wallet: Wallet) {
-    const data = await this.read(token, wallet, "balance");
-    return data && parseWalletBalance(data);
+    return this.read(token, wallet, "balance", parseWalletBalance);
   }
 
   async getTransactions(token: string, wallet: Wallet, after?: string) {
-    if (after !== undefined && !isTransactionId(after)) return null;
-    const path = after ? "transactions?after=" + after : "transactions";
-    const data = await this.read(token, wallet, path);
-    return data && parseWalletTransactions(data);
+    if (after !== undefined && !isTransactionId(after)) return { error: WalletError.InvalidCursor };
+    return this.read(token, wallet, "transactions", parseWalletTransactions, after);
   }
 
-  private async read(token: string, wallet: Wallet, resource: string) {
+  private async read<T>(
+    token: string,
+    wallet: Wallet,
+    resource: "balance" | "transactions",
+    parse: (data: Snapshot) => T | null,
+    after?: string,
+  ): Promise<{ data: T; error?: never } | { error: WalletError; data?: never }> {
     try {
       const path = "/wallets/" + encodeURIComponent(wallet.id) + "/" + resource;
-      const response = await backendClient.fetch(path, {
+      const response = await backendClient.fetch(after ? path + "?after=" + after : path, {
         method: "GET",
         headers: { Authorization: "Bearer " + token },
       });
-      if (response.status === 401) redirect("/login");
-      if (!response.ok) return null;
-      const data: unknown = await response.json();
-      return isSnapshot(data, config.bitcoinNetwork, wallet.address) ? data : null;
+      const body: unknown = await response.json();
+      if (!isSnapshot(body, config.bitcoinNetwork, wallet.address)) {
+        return { error: WalletError.VerificationFailed };
+      }
+      const data = parse(body);
+      return data === null ? { error: WalletError.InvalidResponse } : { data };
     } catch (error) {
-      unstable_rethrow(error);
-      return null;
+      const message = walletMessage(error, "GET /wallets/:id/" + resource);
+      if (resource === "transactions" && error instanceof ApiError && error.status === 400)
+        return { error: WalletError.InvalidCursor };
+      return { error: message };
     }
   }
 
@@ -58,11 +65,10 @@ export class WalletClient {
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, "X-Bitcoin-Network": config.bitcoinNetwork },
     });
-    if (!response.ok) throw new WalletHttpError(response.status);
 
     const wallet: unknown = await response.json();
     const result = parseWallet(wallet, config.bitcoinNetwork);
-    if (result.error) console.error("[wallet-admin] POST /wallets failed:", result.error);
+    if (result.error) console.error("[wallet-admin] POST /wallets", response.status);
     return result;
   }
 }
