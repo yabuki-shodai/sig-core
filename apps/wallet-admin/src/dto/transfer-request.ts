@@ -149,3 +149,60 @@ export function signatureProgress({ status, signatures }: TransferRequest) {
     signerB: signatureLabels[signatures.B],
   };
 }
+
+export type TransactionOperation = "broadcast" | "refresh";
+
+export function transactionOperation(
+  row: TransferRequest,
+  admin: boolean,
+): TransactionOperation | null {
+  if (!admin || !row.txid) return null;
+  if (
+    row.status === "signed" &&
+    row.signatures.A === "signed" &&
+    row.signatures.B === "signed" &&
+    !row.broadcast_at
+  )
+    return "broadcast";
+  if (
+    ["broadcasting", "broadcast_unknown", "broadcast", "confirmed"].includes(
+      row.status,
+    )
+  )
+    return "refresh";
+  return null;
+}
+
+export function transferProgress(row: TransferRequest) {
+  const { status } = row;
+  let approval = "承認済み";
+  if (status === "pending" || status === "prepared") approval = "未依頼";
+  if (status === "awaiting_approval" || status === "rejected")
+    approval = transferStatuses[status];
+
+  let broadcast = "未送信";
+  if (status === "failed" && row.txid) broadcast = "送信失敗";
+  if (
+    ["broadcasting", "broadcast_unknown", "broadcast", "confirmed"].includes(
+      status,
+    )
+  )
+    broadcast = transferStatuses[status];
+
+  return {
+    approval,
+    broadcast,
+    confirmations:
+      status === "confirmed" || status === "broadcast"
+        ? row.confirmations
+        : "—",
+  };
+}
+
+export function requestsByTxid(rows: TransferRequest[]) {
+  const requests = new Map<string, string>();
+  for (const row of rows) {
+    if (row.txid) requests.set(row.txid, row.id);
+  }
+  return requests;
+}

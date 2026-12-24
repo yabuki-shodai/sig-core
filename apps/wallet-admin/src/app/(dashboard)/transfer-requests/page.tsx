@@ -3,7 +3,7 @@ import { transferRequestClient } from "@/clients/transfer-request-client";
 import { walletClient } from "@/clients/wallet-client";
 import { EmptyState, ErrorState, ListPanel, PageHeader, ReloadButton } from "@/components/common";
 import TransferForm from "@/components/transfer-requests/transfer-form";
-import { signatureProgress, transferStatuses } from "@/dto/transfer-request";
+import { signatureProgress, transferStatuses, transferProgress } from "@/dto/transfer-request";
 import { config } from "@/configs/config";
 import { requireAccessToken } from "@/cookies";
 import { handleCurrentUserError } from "@/errors/auth-error";
@@ -51,6 +51,9 @@ export default async function Page() {
             rate: row.fee_rate_sat_vb,
             status: transferStatuses[row.status],
             progress: signatureProgress(row)?.progress ?? "—",
+            ...transferProgress(row),
+            broadcastAt: row.broadcast_at ? japanTime.format(Date.parse(row.broadcast_at)) : "—",
+            txid: row.txid ?? "—",
             href: `/transfer-requests/${row.id}`,
           }))}
           columns={[
@@ -59,7 +62,12 @@ export default async function Page() {
             { key: "amount", label: "送金額（BTC）", align: "right" },
             { key: "rate", label: "手数料率（sat/vB）", align: "right" },
             { key: "status", label: "状態" },
+            { key: "approval", label: "業務承認" },
             { key: "progress", label: "署名進捗" },
+            { key: "broadcast", label: "送信状況" },
+            { key: "confirmations", label: "承認数" },
+            { key: "broadcastAt", label: "送信確認日時（日本時間）" },
+            { key: "txid", label: "取引ID", mono: true },
             { key: "destination", label: "送金先アドレス", mono: true },
             { key: "id", label: "申請ID", mono: true },
           ]}

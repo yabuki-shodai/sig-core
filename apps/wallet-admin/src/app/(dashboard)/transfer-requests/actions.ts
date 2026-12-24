@@ -2,7 +2,12 @@
 
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
-import { planOperations, type PlanOperation } from "@/dto/transfer-request";
+import {
+  planOperations,
+  transactionOperation,
+  type TransactionOperation,
+  type PlanOperation,
+} from "@/dto/transfer-request";
 import { authClient } from "@/clients/auth-client";
 import { handleCurrentUserError } from "@/errors/auth-error";
 import { ApiError } from "@/errors/api-error";
@@ -84,5 +89,53 @@ export async function updatePlan(walletId: string, requestId: string, operation:
   revalidatePath(`/transfer-requests/${requestId}`);
   if (operation !== "prepare") revalidatePath("/approvals");
   if (operation === "sync" || operation === "sign") revalidatePath("/signing-requests");
+  return null;
+}
+
+export async function updateTransaction(
+  walletId: string,
+  requestId: string,
+  txid: string,
+  operation: TransactionOperation,
+  _previous: string | null,
+  form: FormData,
+) {
+  const token = await requireAccessToken();
+  if (!(await headers()).get("origin")) return WalletError.InvalidOrigin;
+  if (![walletId, requestId].every((id) => typeof id === "string" && /^[a-z0-9-]+$/i.test(id)))
+    return WalletError.InvalidResponse;
+  if (operation !== "broadcast" && operation !== "refresh") return WalletError.InvalidResponse;
+  if (operation === "broadcast" && form.get("confirmed") !== "yes")
+    return "送信内容を確認してください。";
+  const user = await authClient.getCurrentUser(token).catch(handleCurrentUserError);
+  if (typeof user === "string") return user;
+  if (!user.admin) return WalletError.Forbidden;
+
+  const row = await transferRequestClient
+    .detail(token, walletId, requestId)
+    .catch((error) => walletMessage(error, "GET /wallets/:id/transfer-requests/:requestId"));
+  if (typeof row === "string") return row;
+  if (row.txid !== txid || transactionOperation(row, user.admin) !== operation) {
+    revalidatePath(`/transfer-requests/${requestId}`);
+    return "取引状態が変わりました。最新の申請内容を確認してください。";
+  }
+  try {
+    await transferRequestClient.updatePlan(token, walletId, requestId, operation);
+  } catch (error) {
+    const message = walletMessage(
+      error,
+      `POST /wallets/:id/transfer-requests/:requestId/${operation}`,
+    );
+    if (error instanceof ApiError && (error.status === 403 || error.code === "NETWORK_MISMATCH"))
+      return message;
+    return operation === "broadcast"
+      ? "送信結果を確認できません。再送せず、再読み込みして取引IDで状況を照会してください。"
+      : "照会に失敗しました。表示中の状態は保存済みの情報です。";
+  } finally {
+    revalidatePath("/transfer-requests");
+    revalidatePath(`/transfer-requests/${requestId}`);
+    revalidatePath("/signing-requests");
+    revalidatePath("/transactions");
+  }
   return null;
 }

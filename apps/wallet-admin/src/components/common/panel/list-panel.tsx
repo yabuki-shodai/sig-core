@@ -37,11 +37,14 @@ export function ListPanel({
           align,
           value: (row) => row[key],
           render: hrefKey
-            ? (row) => (
-                <Link href={String(row[hrefKey])} className="font-medium underline">
-                  {row[key]}
-                </Link>
-              )
+            ? (row) =>
+                row[hrefKey] ? (
+                  <Link href={String(row[hrefKey])} className="font-medium underline">
+                    {row[key]}
+                  </Link>
+                ) : (
+                  row[key]
+                )
             : mono
               ? (row) => <code>{row[key]}</code>
               : undefined,

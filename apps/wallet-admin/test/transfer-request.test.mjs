@@ -6,6 +6,9 @@ import {
   planOperation,
   signatureProgress,
   transferStatuses,
+  transactionOperation,
+  transferProgress,
+  requestsByTxid,
 } from "../src/dto/transfer-request.ts";
 
 const row = {
@@ -134,4 +137,74 @@ test("署名欄の欠落や不正値を拒否する", () => {
   ]) {
     assert.equal(validRequest({ ...row, signatures }, "wallet"), false);
   }
+});
+
+const signed = {
+  ...row,
+  signatures: { A: "signed", B: "signed" },
+  txid: "a".repeat(64),
+  status: "signed",
+};
+
+test("管理者が両署名取得後、未送信の取引だけを送信できる", () => {
+  for (const status of Object.keys(transferStatuses)) {
+    const data = { ...signed, status };
+    assert.equal(transactionOperation(data, false), null);
+    assert.equal(
+      transactionOperation(data, true) === "broadcast",
+      status === "signed",
+    );
+    assert.equal(
+      transactionOperation(data, true) === "refresh",
+      ["broadcasting", "broadcast_unknown", "broadcast", "confirmed"].includes(
+        status,
+      ),
+    );
+  }
+  assert.equal(
+    transactionOperation(
+      { ...signed, signatures: { A: "signed", B: "failed" } },
+      true,
+    ),
+    null,
+  );
+  assert.equal(transactionOperation({ ...signed, txid: null }, true), null);
+  assert.equal(
+    transactionOperation({ ...signed, broadcast_at: row.created_at }, true),
+    null,
+  );
+});
+
+test("送金申請・署名確定・結果不明を送信済みとして表示しない", () => {
+  assert.equal(transferProgress(row).broadcast, "未送信");
+  assert.equal(transferProgress(signed).broadcast, "未送信");
+  assert.equal(
+    transferProgress({ ...row, status: "rejected" }).approval,
+    "却下",
+  );
+  assert.equal(
+    transferProgress({ ...signed, status: "broadcast_unknown" }).broadcast,
+    "送信結果不明",
+  );
+  assert.equal(
+    transferProgress({ ...signed, status: "failed" }).broadcast,
+    "送信失敗",
+  );
+  assert.equal(
+    transferProgress({ ...signed, status: "broadcast" }).confirmations,
+    0,
+  );
+  assert.equal(
+    transferProgress({ ...signed, status: "confirmed", confirmations: 4 })
+      .confirmations,
+    4,
+  );
+});
+
+test("保存済みの取引IDと一致する履歴にだけ申請を紐付ける", () => {
+  const map = requestsByTxid([row, signed]);
+  assert.equal(map.size, 1);
+  assert.equal(map.get(signed.txid), signed.id);
+  assert.equal(map.get("b".repeat(64)), undefined);
+  assert.equal(requestsByTxid([]).size, 0);
 });
