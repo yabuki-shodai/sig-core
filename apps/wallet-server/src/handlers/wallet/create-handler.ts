@@ -1,12 +1,5 @@
-import {
-  ConflictException,
-  Headers,
-  Controller,
-  Inject,
-  Param,
-  Post,
-  Res,
-} from '@nestjs/common';
+import { apiError } from '../../errors/api-error.ts';
+import { Headers, Controller, Inject, Param, Post, Res } from '@nestjs/common';
 import { bitcoinNetwork } from '../../configs/bitcoin.ts';
 import type { Response } from 'express';
 import { WalletAddresses } from '../../services/wallet-addresses.ts';
@@ -32,7 +25,7 @@ export class CreateWalletHandler {
 
   private checkNetwork(requested?: string) {
     if ((requested ?? 'testnet') !== bitcoinNetwork()) {
-      throw new ConflictException('Bitcoin network mismatch');
+      throw apiError('NETWORK_MISMATCH');
     }
   }
 

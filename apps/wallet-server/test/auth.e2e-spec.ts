@@ -10,6 +10,7 @@ import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppModule } from '../src/app.module.ts';
+import { Access } from '../src/auth/access.ts';
 
 describe('Cognito authentication', () => {
   let app: INestApplication;
@@ -69,6 +70,25 @@ describe('Cognito authentication', () => {
     vi.restoreAllMocks();
   });
 
+  it('does not log or return unexpected exception details', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(Access.prototype, 'verify').mockRejectedValueOnce(
+      new Error('private'),
+    );
+    await me().expect(500, {
+      statusCode: 500,
+      error: 'Internal Server Error',
+      message: 'Internal Server Error',
+    });
+    expect(log).toHaveBeenCalledExactlyOnceWith(
+      '[wallet-server]',
+      'GET',
+      '/auth/me',
+      500,
+      '',
+    );
+  });
+
   it('requires the service key before Cognito or user JWT authentication', async () => {
     const server = app.getHttpServer();
     for (const path of ['login', 'mfa', 'new-password', 'logout'])
@@ -80,7 +100,12 @@ describe('Cognito authentication', () => {
       .post('/auth/login')
       .set('X-API-Key', 'fake-api-key')
       .send({ user: 'alice', password: 'temporary' })
-      .expect(401);
+      .expect(401, {
+        statusCode: 401,
+        error: 'Unauthorized',
+        message: 'Invalid API key',
+        code: 'API_KEY_INVALID',
+      });
     await request(server)
       .get('/wallets')
       .set('Authorization', 'Bearer access')
@@ -200,14 +225,14 @@ describe('Cognito authentication', () => {
     verify.mockRejectedValueOnce(
       new FetchError('https://example.invalid', 'offline'),
     );
-    await me().expect(503);
+    expect((await me().expect(503)).body.code).toBe('AUTH_UNAVAILABLE');
     expect(send).not.toHaveBeenCalled();
     send.mockRejectedValueOnce(
       Object.assign(new Error(), { name: 'ForbiddenException' }),
     );
     await me().expect(403);
     send.mockRejectedValueOnce(new Error('offline'));
-    await me().expect(503);
+    expect((await me().expect(503)).body.code).toBe('AUTH_UNAVAILABLE');
   });
 
   it('rejects malformed input, inaccessible accounts, invalid tokens and missing groups', async () => {

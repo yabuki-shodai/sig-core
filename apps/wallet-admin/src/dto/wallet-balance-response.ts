@@ -7,7 +7,7 @@ export type Utxo = Entry & {
 };
 export type Transaction = Entry & { block_time: number | null; change_sats: number };
 
-type Snapshot = {
+export type Snapshot = {
   network: "testnet" | "mainnet";
   address: string;
   checked_at: string;

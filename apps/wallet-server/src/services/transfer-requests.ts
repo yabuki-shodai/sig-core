@@ -1,9 +1,5 @@
-import {
-  BadRequestException,
-  ConflictException,
-  Inject,
-  Injectable,
-} from '@nestjs/common';
+import { apiError } from '../errors/api-error.ts';
+import { BadRequestException, Inject, Injectable } from '@nestjs/common';
 import { isRecipientAddress } from 'bitcoin';
 import type { TransferInput } from '../dto/transfer-request.ts';
 import { WalletRepository } from '../repositories/wallet-repository.ts';
@@ -28,8 +24,7 @@ export class TransferRequests {
     input: TransferInput,
   ) {
     const { wallet } = this.addresses.read(id);
-    if (network !== wallet.network)
-      throw new ConflictException('Network mismatch');
+    if (network !== wallet.network) throw apiError('NETWORK_MISMATCH');
     if (!isRecipientAddress(input?.destination, wallet.network))
       throw new BadRequestException('Invalid destination');
     const { amount_sats, fee_rate_sat_vb } = input;

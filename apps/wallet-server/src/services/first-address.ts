@@ -1,4 +1,5 @@
-import { ConflictException, ServiceUnavailableException } from '@nestjs/common';
+import { apiError } from '../errors/api-error.ts';
+import { ConflictException } from '@nestjs/common';
 import { multisigAddress } from 'bitcoin';
 import { bitcoinNetwork } from '../configs/bitcoin.ts';
 import type { KeyInfo } from 'types';
@@ -9,7 +10,7 @@ function verifySigner(slot: 'A' | 'B', key: KeyInfo) {
   const kind = network === 'mainnet' ? 'XPUB' : 'TPUB';
   const trustedKey = process.env[`SIGNER_${slot}_${kind}`];
   if (!id || !trustedKey) {
-    throw new ServiceUnavailableException(`Signer ${slot} not configured`);
+    throw apiError('SIGNER_UNAVAILABLE');
   }
   if (
     key?.id !== id ||

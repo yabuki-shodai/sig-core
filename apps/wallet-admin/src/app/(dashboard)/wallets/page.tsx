@@ -1,4 +1,5 @@
 import WalletBalance from "@/components/wallets/wallet-balance";
+import { ErrorState } from "@/components/common";
 import UtxoList from "@/components/wallets/utxo-list";
 import { Suspense } from "react";
 import WalletDataSection from "@/components/wallets/wallet-data-section";
@@ -9,7 +10,7 @@ import WalletDetails from "@/components/wallets/wallet-details";
 import { config } from "@/configs/config";
 import { requireAccessToken } from "@/cookies";
 import { handleCurrentUserError } from "@/errors/auth-error";
-import { failure, handleWalletError, WalletError } from "@/errors/wallet-error";
+import { handleWalletError, WalletError } from "@/errors/wallet-error";
 
 export const metadata = { title: "ウォレット | SigCore" };
 
@@ -20,32 +21,43 @@ export default async function WalletsPage() {
 
   if (!initial.wallet && !initial.error) {
     const user = await authClient.getCurrentUser(token).catch(handleCurrentUserError);
-    if (!user) initial = failure(WalletError.PermissionCheckFailed);
-    else initial = { wallet: null, canRegister: user.admin === true };
+    if (typeof user === "string") return <ErrorState title="権限を確認できません" message={user} />;
+    initial = { wallet: null, canRegister: user.admin === true };
   }
 
+  if (!initial.wallet) return <WalletDetails initial={initial} network={network} />;
+  const wallet = initial.wallet;
   return (
-    <>
-      <WalletDetails key={initial.wallet?.id} initial={initial} network={network} />
-      {initial.wallet && (
-        <Suspense fallback={<p>残高を照会中…</p>}>
-          <BalanceSection token={token} wallet={initial.wallet} />
-        </Suspense>
-      )}
-    </>
+    <Suspense
+      key={wallet.id}
+      fallback={
+        <>
+          <WalletDetails initial={{ wallet }} network={network} />
+          <p>残高を照会中…</p>
+        </>
+      }
+    >
+      <BalanceSection token={token} wallet={wallet} />
+    </Suspense>
   );
 }
 
 async function BalanceSection({ token, wallet }: { token: string; wallet: Wallet }) {
-  const data = await walletClient.getBalance(token, wallet);
+  const { data, error } = await walletClient.getBalance(token, wallet);
+  // 照合失敗時は読み込み中に表示した受取先も含めて置き換える。
+  if (error && error !== WalletError.ExplorerUnavailable)
+    return <ErrorState title="ウォレットを確認できません" message={error} />;
   return (
-    <WalletDataSection checkedAt={data?.checked_at}>
-      {data && (
-        <>
-          <WalletBalance balance={data} />
-          <UtxoList utxos={data.utxos} />
-        </>
-      )}
-    </WalletDataSection>
+    <>
+      <WalletDetails initial={{ wallet }} network={config.bitcoinNetwork} />
+      <WalletDataSection checkedAt={data?.checked_at}>
+        {data && (
+          <>
+            <WalletBalance balance={data} />
+            <UtxoList utxos={data.utxos} />
+          </>
+        )}
+      </WalletDataSection>
+    </>
   );
 }

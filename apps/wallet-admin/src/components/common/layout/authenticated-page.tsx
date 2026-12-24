@@ -17,10 +17,10 @@ export default async function AuthenticatedPage({
   return (
     <>
       <PageHeader title={title} />
-      {user ? (
-        children
+      {typeof user === "string" ? (
+        <ErrorState title="アクセス権限を確認できません" message={user} />
       ) : (
-        <ErrorState title="アクセス権限を確認できません" message="再読み込みしてください。" />
+        children
       )}
     </>
   );

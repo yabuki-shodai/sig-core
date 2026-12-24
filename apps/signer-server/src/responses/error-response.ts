@@ -11,7 +11,7 @@ export function errorResponse(
   if (error instanceof WalletError) {
     let message = error.message;
     if (error.status === 500) {
-      console.warn(message);
+      console.error('[signer-server] wallet', error.status);
       message = internalErrorMessage;
     }
     return {
@@ -21,7 +21,7 @@ export function errorResponse(
     };
   }
 
-  console.error(error);
+  console.error('[signer-server] wallet', 500);
   return jsonResponse(
     500,
     { statusCode: 500, message: internalErrorMessage },

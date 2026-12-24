@@ -1,4 +1,5 @@
-import { Injectable, ServiceUnavailableException } from '@nestjs/common';
+import { apiError } from '../errors/api-error.ts';
+import { Injectable } from '@nestjs/common';
 import { bitcoinNetwork } from '../configs/bitcoin.ts';
 import type {
   AddressResponse,
@@ -14,8 +15,7 @@ export class EsploraClient {
         ? process.env.MAINNET_ESPLORA_URL
         : process.env.TESTNET_ESPLORA_URL;
     const base = url?.trim().replace(/\/+$/, '');
-    if (!base)
-      throw new ServiceUnavailableException('Bitcoin explorer not configured');
+    if (!base) throw apiError('EXPLORER_UNAVAILABLE');
     return base;
   }
 
@@ -30,7 +30,7 @@ export class EsploraClient {
       if (!response.ok) throw new Error();
       return (await response.json()) as AddressResponse;
     } catch {
-      throw new ServiceUnavailableException('Bitcoin explorer unavailable');
+      throw apiError('EXPLORER_UNAVAILABLE');
     }
   }
 
@@ -45,7 +45,7 @@ export class EsploraClient {
       if (!response.ok) throw new Error();
       return (await response.json()) as Utxo[];
     } catch {
-      throw new ServiceUnavailableException('Bitcoin explorer unavailable');
+      throw apiError('EXPLORER_UNAVAILABLE');
     }
   }
 
@@ -60,7 +60,7 @@ export class EsploraClient {
       if (!response.ok) throw new Error();
       return (await response.json()) as Transaction[];
     } catch {
-      throw new ServiceUnavailableException('Bitcoin explorer unavailable');
+      throw apiError('EXPLORER_UNAVAILABLE');
     }
   }
 
@@ -75,7 +75,7 @@ export class EsploraClient {
       if (!response.ok) throw new Error();
       return (await response.json()) as number;
     } catch {
-      throw new ServiceUnavailableException('Bitcoin explorer unavailable');
+      throw apiError('EXPLORER_UNAVAILABLE');
     }
   }
 }

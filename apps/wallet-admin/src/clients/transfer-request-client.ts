@@ -1,6 +1,5 @@
 import { config } from "@/configs/config";
 import type { TransferInput, TransferRequest } from "@/dto/transfer-request";
-import { WalletHttpError } from "@/errors/wallet-error";
 import { backendClient } from "./backend-client";
 
 export class TransferRequestClient {
@@ -12,7 +11,6 @@ export class TransferRequestClient {
         headers: { Authorization: `Bearer ${token}` },
       },
     );
-    if (!response.ok) throw new WalletHttpError(response.status);
     const rows: TransferRequest[] = await response.json();
     if (
       !Array.isArray(rows) ||
@@ -31,19 +29,15 @@ export class TransferRequestClient {
   }
 
   async create(token: string, walletId: string, input: TransferInput) {
-    const response = await backendClient.fetch(
-      `/wallets/${encodeURIComponent(walletId)}/transfer-requests`,
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${token}`,
-          "Content-Type": "application/json",
-          "X-Bitcoin-Network": config.bitcoinNetwork,
-        },
-        body: JSON.stringify(input),
+    await backendClient.fetch(`/wallets/${encodeURIComponent(walletId)}/transfer-requests`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+        "X-Bitcoin-Network": config.bitcoinNetwork,
       },
-    );
-    if (!response.ok) throw new WalletHttpError(response.status);
+      body: JSON.stringify(input),
+    });
   }
 }
 

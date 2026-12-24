@@ -1,5 +1,6 @@
 import { ApiKeyGuard } from './auth/api-key.guard.ts';
-import { APP_GUARD } from '@nestjs/core';
+import { APP_FILTER, APP_GUARD } from '@nestjs/core';
+import { HttpErrorFilter } from './errors/http-error-filter.ts';
 import { AuthGuard } from './auth/auth.guard.ts';
 import { Access } from './auth/access.ts';
 import { AuthHandler } from './auth/auth-handler.ts';
@@ -40,6 +41,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     TransferRequestHandler,
   ],
   providers: [
+    { provide: APP_FILTER, useClass: HttpErrorFilter },
     { provide: APP_GUARD, useClass: ApiKeyGuard },
     { provide: APP_GUARD, useClass: AuthGuard },
     Access,

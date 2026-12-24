@@ -7,7 +7,7 @@ import AuthenticatedPage from "@/components/common/layout/authenticated-page";
 import WalletDataSection from "@/components/wallets/wallet-data-section";
 import type { Wallet } from "@/dto/wallet-response";
 import { requireAccessToken } from "@/cookies";
-import { handleWalletError } from "@/errors/wallet-error";
+import { handleWalletError, WalletError } from "@/errors/wallet-error";
 
 export const metadata = { title: "トランザクション | SigCore" };
 
@@ -47,7 +47,20 @@ async function TransactionSection({
   wallet: Wallet;
   after?: string;
 }) {
-  const data = await walletClient.getTransactions(token, wallet, after);
+  const result = await walletClient.getTransactions(token, wallet, after);
+  if (result.error && result.error !== WalletError.ExplorerUnavailable) {
+    return (
+      <>
+        <ErrorState title="履歴を確認できません" message={result.error} />
+        {result.error === WalletError.InvalidCursor && (
+          <Link href="/transactions" className="underline">
+            最新の履歴に戻る
+          </Link>
+        )}
+      </>
+    );
+  }
+  const data = result.data;
   return (
     <WalletDataSection checkedAt={data?.checked_at} autoRefresh={!after}>
       {after && (

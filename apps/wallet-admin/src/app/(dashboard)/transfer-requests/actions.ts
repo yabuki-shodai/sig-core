@@ -2,10 +2,10 @@
 
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
-import { redirect, unstable_rethrow } from "next/navigation";
+import { ApiError } from "@/errors/api-error";
 import { transferRequestClient } from "@/clients/transfer-request-client";
 import { requireAccessToken } from "@/cookies";
-import { WalletError, WalletHttpError } from "@/errors/wallet-error";
+import { WalletError, walletMessage } from "@/errors/wallet-error";
 import { parseBtc } from "@/utils/bitcoin";
 
 export async function submitTransfer(walletId: string, form: FormData) {
@@ -26,12 +26,10 @@ export async function submitTransfer(walletId: string, form: FormData) {
       fee_rate_sat_vb: Number(rate),
     });
   } catch (error) {
-    unstable_rethrow(error);
-    if (error instanceof WalletHttpError) {
-      if (error.status === 401) redirect("/login");
-      if (error.status === 403) return WalletError.Forbidden;
+    const message = walletMessage(error, "POST /wallets/:id/transfer-requests");
+    if (error instanceof ApiError) {
       if (error.status === 400) return "送金先のアドレスとネットワークを確認してください。";
-      if (error.status === 409) return "ウォレットの設定を確認してください。";
+      if (error.status < 500 || error.code) return message;
     }
     return "申請結果を確認できません。再申請の前に一覧を再読み込みしてください。";
   }

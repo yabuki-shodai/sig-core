@@ -1,13 +1,10 @@
 import { redirect, unstable_rethrow } from "next/navigation";
 import { logApiError } from "./log-api-error";
-
-export class AuthHttpError extends Error {
-  constructor(readonly status: number) {
-    super(`Auth API returned HTTP ${status}`);
-  }
-}
+import { ApiError } from "./api-error";
 
 export enum AuthError {
+  Configuration = "管理画面の接続設定を確認してください。",
+  Unexpected = "処理を完了できませんでした。操作名と発生時刻を添えて管理者に連絡してください。",
   InvalidOrigin = "ログイン元を確認できません。",
   ConnectionFailed = "認証サーバーに接続できません。",
   InvalidPassword = "新しいパスワードが要件を満たしていません。",
@@ -21,6 +18,11 @@ export enum AuthError {
 export function handleCurrentUserError(error: unknown) {
   unstable_rethrow(error);
   logApiError("GET /auth/me", error);
-  if (error instanceof AuthHttpError && error.status === 401) redirect("/login");
-  return null;
+  if (!(error instanceof ApiError)) return AuthError.ConnectionFailed;
+  if (error.requiresLogin) redirect("/login");
+  if (error.code === "API_KEY_INVALID") return AuthError.Configuration;
+  if (error.code === "AUTH_UNAVAILABLE") return AuthError.ServiceUnavailable;
+  if (error.status === 403) return AuthError.Forbidden;
+  if (error.status === 429) return AuthError.TooManyRequests;
+  return AuthError.Unexpected;
 }

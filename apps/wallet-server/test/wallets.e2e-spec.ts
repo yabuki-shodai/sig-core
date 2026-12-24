@@ -154,7 +154,9 @@ describe('Bitcoin wallet registration', () => {
     vi.stubEnv('SIGNER_A_XPUB', mainA.account_extended_public_key);
     vi.stubEnv('SIGNER_B_XPUB', mainB.account_extended_public_key);
     vi.stubEnv('MAINNET_ESPLORA_URL', 'https://main.invalid/api');
-    await post().set('X-Bitcoin-Network', 'testnet').expect(409);
+    expect(
+      (await post().set('X-Bitcoin-Network', 'testnet').expect(409)).body.code,
+    ).toBe('NETWORK_MISMATCH');
     await post().expect(409);
     expect(calls).toBe(0);
     const register = () => post().set('X-Bitcoin-Network', 'mainnet');
@@ -510,8 +512,13 @@ describe('Bitcoin wallet registration', () => {
       await post().expect(409);
     }
     second = b;
-    for (status of [404, 409, 500])
-      await post().expect(status === 500 ? 503 : 409);
+    status = 404;
+    expect((await post().expect(409)).body.code).toBe('SIGNER_NOT_INITIALIZED');
+    status = 409;
+    expect((await post().expect(409)).body).not.toHaveProperty('code');
+    for (status of [403, 500]) {
+      expect((await post().expect(503)).body.code).toBe('SIGNER_UNAVAILABLE');
+    }
     status = 200;
     await post().expect(201);
   });

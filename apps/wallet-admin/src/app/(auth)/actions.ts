@@ -1,9 +1,10 @@
 "use server";
 
-import { AuthError, AuthHttpError } from "@/errors/auth-error";
+import { AuthError } from "@/errors/auth-error";
+import { ApiError } from "@/errors/api-error";
 import { logApiError } from "@/errors/log-api-error";
 import { cookies, headers } from "next/headers";
-import { redirect } from "next/navigation";
+import { redirect, unstable_rethrow } from "next/navigation";
 import { authClient } from "@/clients/auth-client";
 import type { AuthResponse } from "@/dto/auth-response";
 import { continueChallenge, requireChallenge } from "./challenge";
@@ -78,8 +79,11 @@ async function handleAuthError(
   error: unknown,
   path: "login" | "new-password" | "mfa",
 ): Promise<AuthFormState> {
+  unstable_rethrow(error);
   logApiError(`POST /auth/${path}`, error);
-  if (!(error instanceof AuthHttpError)) return { error: AuthError.ConnectionFailed };
+  if (!(error instanceof ApiError)) return { error: AuthError.ConnectionFailed };
+  if (error.code === "API_KEY_INVALID") return { error: AuthError.Configuration };
+  if (error.code === "AUTH_UNAVAILABLE") return { error: AuthError.ServiceUnavailable };
   switch (error.status) {
     case 400:
       return {
@@ -94,7 +98,7 @@ async function handleAuthError(
     case 429:
       return { error: AuthError.TooManyRequests };
     default:
-      return { error: AuthError.ServiceUnavailable };
+      return { error: AuthError.Unexpected };
   }
 }
 
