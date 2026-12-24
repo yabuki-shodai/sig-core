@@ -1,3 +1,6 @@
+import { APP_GUARD } from '@nestjs/core';
+import { Access } from './auth/access.js';
+import { AuthGuard } from './auth/auth.guard.js';
 import { Module } from '@nestjs/common';
 import { createObserveModule } from '@nestjs/observe';
 import { AppController } from './app.controller.js';
@@ -17,6 +20,6 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     }),
   ],
   controllers: [AppController],
-  providers: [AppService],
+  providers: [AppService, Access, { provide: APP_GUARD, useClass: AuthGuard }],
 })
 export class AppModule {}
