@@ -4,6 +4,7 @@ import {
   Get,
   Header,
   Headers,
+  HttpCode,
   Inject,
   Param,
   Post,
@@ -23,6 +24,18 @@ export class TransferRequestHandler {
   @Header('Cache-Control', 'no-store')
   list(@Param('id') id: string) {
     return this.service.list(id);
+  }
+
+  @Post(':requestId/prepare')
+  @Roles('wallet-admin')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  prepare(
+    @Param('id') id: string,
+    @Param('requestId') requestId: string,
+    @Headers('x-bitcoin-network') network: string | undefined,
+  ) {
+    return this.service.prepare(id, requestId, network);
   }
 
   @Post()

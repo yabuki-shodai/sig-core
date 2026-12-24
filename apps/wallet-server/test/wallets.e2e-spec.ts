@@ -388,6 +388,131 @@ describe('Bitcoin wallet registration', () => {
     expect(calls).toBe(2);
   });
 
+  describe('送金案の作成', () => {
+    let path: string;
+    let endpoint: string;
+    let requestId: string;
+    const prepare = (role = 'admin', url = endpoint) =>
+      request(app.getHttpServer())
+        .post(url)
+        .set('X-API-Key', 'test-api-key')
+        .set('Authorization', 'Bearer ' + role);
+
+    beforeEach(async () => {
+      dbDir = mkdtempSync(join(tmpdir(), 'sig-transfer-'));
+      path = join(dbDir, 'wallet.sqlite');
+      vi.stubEnv('WALLET_DB_PATH', path);
+      const { body: wallet } = await post().expect(201);
+      const base = '/wallets/' + wallet.id + '/transfer-requests';
+      const { body } = await request(app.getHttpServer())
+        .post(base)
+        .set('X-API-Key', 'test-api-key')
+        .set('Authorization', 'Bearer admin')
+        .set('X-Bitcoin-Network', 'testnet')
+        .send({
+          destination: multisigAddress(a, b, 0, 1),
+          amount_sats: 10000,
+          fee_rate_sat_vb: 2,
+        })
+        .expect(201);
+      requestId = body.id;
+      endpoint = base + '/' + requestId + '/prepare';
+      vi.stubEnv('TESTNET_ESPLORA_URL', 'https://explorer.invalid');
+    });
+
+    function fund(value: number) {
+      const empty = { funded_txo_sum: 0, spent_txo_sum: 0, tx_count: 0 };
+      const status = { confirmed: true, block_height: 98, block_time: 1700000000 };
+      const responses: Record<string, unknown> = {
+        '/blocks/tip/height': 100,
+        ['/address/' + expected]: {
+          address: expected,
+          chain_stats: { ...empty, funded_txo_sum: value, tx_count: 1 },
+          mempool_stats: empty,
+        },
+        ['/address/' + expected + '/utxo']: [
+          { txid: 'a'.repeat(64), vout: 0, value, status },
+        ],
+      };
+      vi.stubGlobal('fetch', async (url: string) =>
+        Response.json(responses[new URL(url).pathname]),
+      );
+    }
+
+    function expectPending() {
+      const db = new DatabaseSync(path, { readOnly: true });
+      try {
+        expect(db.prepare('SELECT status FROM transfer_requests').get()).toEqual({
+          status: 'pending',
+        });
+        expect(db.prepare('SELECT * FROM transfer_plans').all()).toEqual([]);
+        expect(db.prepare('SELECT * FROM reserved_inputs').all()).toEqual([]);
+        expect(db.prepare('SELECT * FROM wallet_addresses WHERE chain=1').all()).toEqual([]);
+      } finally {
+        db.close();
+      }
+    }
+
+    it('管理者、対象ウォレット、ネットワークを照合する', async () => {
+      await prepare('reader').set('X-Bitcoin-Network', 'testnet').expect(403);
+      await prepare().expect(409);
+      await prepare().set('X-Bitcoin-Network', 'mainnet').expect(409);
+      await prepare('admin', '/wallets/other/transfer-requests/' + requestId + '/prepare')
+        .set('X-Bitcoin-Network', 'testnet')
+        .expect(404);
+      expectPending();
+    });
+
+    it('照会障害や残高不足では申請を変更しない', async () => {
+      vi.stubGlobal('fetch', async () => new Response(null, { status: 503 }));
+      await prepare().set('X-Bitcoin-Network', 'testnet').expect(503);
+      expectPending();
+      fund(10000);
+      await prepare().set('X-Bitcoin-Network', 'testnet').expect(409);
+      expectPending();
+    });
+
+    it('予約の保存失敗時は送金案と採番も取り消す', async () => {
+      fund(20000);
+      const db = new DatabaseSync(path);
+      db.exec(`CREATE TRIGGER fail_reservation BEFORE INSERT ON reserved_inputs
+               BEGIN SELECT RAISE(ABORT, 'reservation failed'); END;`);
+      db.close();
+      await prepare().set('X-Bitcoin-Network', 'testnet').expect(500);
+      expectPending();
+    });
+
+    it('保存した未署名PSBTと同じ案を再試行時にも返す', async () => {
+      fund(20000);
+      const { body: plan } = await prepare()
+        .set('X-Bitcoin-Network', 'testnet')
+        .expect('Cache-Control', 'no-store')
+        .expect(200);
+      expect(plan).toMatchObject({
+        id: expect.any(String),
+        network: 'testnet',
+        inputs: [{ txid: 'a'.repeat(64), vout: 0, value_sats: 20000 }],
+        change: { address: multisigAddress(a, b, 1, 0), address_index: 0 },
+        psbt: expect.stringMatching(/^cHNidP/),
+      });
+      expect(plan.fee_sats + plan.change.value_sats).toBe(10000);
+      vi.stubGlobal('fetch', async () => new Response(null, { status: 503 }));
+      await prepare().set('X-Bitcoin-Network', 'testnet').expect(200, plan);
+      const db = new DatabaseSync(path, { readOnly: true });
+      try {
+        expect(db.prepare('SELECT status FROM transfer_requests').get()).toEqual({
+          status: 'prepared',
+        });
+        expect(db.prepare('SELECT request_id FROM reserved_inputs').all()).toEqual([
+          { request_id: requestId },
+        ]);
+        expect(db.prepare('SELECT * FROM wallet_addresses WHERE chain=1').all()).toHaveLength(1);
+      } finally {
+        db.close();
+      }
+    });
+  });
+
   it('matches the fixed address in either order and separates change', () => {
     expect(multisigAddress(b, a, 0, 0)).toBe(expected);
     expect(multisigAddress(a, b, 1, 0)).not.toBe(expected);
