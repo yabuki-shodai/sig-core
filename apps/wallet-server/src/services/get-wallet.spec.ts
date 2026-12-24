@@ -89,6 +89,10 @@ it('tracks pending deposits, confirmation depth and multiple outputs', async () 
     pending_sats: 10,
     total_sats: 1010,
   });
+  expect(await service.spendableInputs(wallet)).toEqual([
+    { txid, vout: 0, value_sats: 800, chain: 0, address_index: 0 },
+    { txid, vout: 1, value_sats: 200, chain: 0, address_index: 0 },
+  ]);
   expect(await service.transactions(wallet)).toMatchObject({
     transactions: [
       { change_sats: 10, confirmations: 0, block_time: null },
@@ -226,6 +230,41 @@ describe('wallet with change', () => {
         { chain: 0, address_index: 0, address, value_sats: 200 },
         { chain: 1, address_index: 0, address: change, value_sats: 50 },
       ],
+    });
+  });
+
+  it('使用済みの受取と未承認のお釣りを除き、承認後は導出位置を保持する', async () => {
+    const receive = {
+      txid,
+      vout: 1,
+      value_sats: 200,
+      chain: 0,
+      address_index: 0,
+    };
+    expect(await service.spendableInputs(wallet)).toEqual([receive]);
+
+    responses[changePath] = {
+      address: change,
+      chain_stats: stats(50),
+      mempool_stats: stats(0),
+    };
+    responses[changePath + '/utxo'] = [
+      { txid: send.txid, status, vout: 1, value: 50 },
+    ];
+    expect(await service.spendableInputs(wallet)).toEqual([
+      receive,
+      { txid: send.txid, vout: 1, value_sats: 50, chain: 1, address_index: 0 },
+    ]);
+  });
+
+  it('重複や一部の照会失敗時は送金候補を返さない', async () => {
+    responses[changePath + '/utxo'] = [{ txid, status, vout: 1, value: 50 }];
+    await expect(service.spendableInputs(wallet)).rejects.toMatchObject({
+      status: 503,
+    });
+    delete responses[changePath + '/utxo'];
+    await expect(service.spendableInputs(wallet)).rejects.toMatchObject({
+      status: 503,
     });
   });
 

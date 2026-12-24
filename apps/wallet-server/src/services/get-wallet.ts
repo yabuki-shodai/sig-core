@@ -1,5 +1,6 @@
 import { apiError } from '../errors/api-error.ts';
 import { BadRequestException, Inject, Injectable } from '@nestjs/common';
+import type { SpendableInput } from 'types';
 import { EsploraClient } from '../clients/esplora-client.ts';
 import type { Stats, Entry, Transaction } from '../dto/esplora-response.ts';
 import { WalletAddresses } from './wallet-addresses.ts';
@@ -24,8 +25,8 @@ export class GetWallet {
     const { wallet, changes } = this.addresses.read(id);
     const address = wallet.first_receive_address;
     const sources = [
-      { chain: 0, address_index: 0, address },
-      ...changes.map((c) => ({ ...c, chain: 1 })),
+      { chain: 0 as const, address_index: 0, address },
+      ...changes.map((c) => ({ ...c, chain: 1 as const })),
     ];
     const [tip, balances] = await Promise.all([
       this.esplora.getBlockHeight(),
@@ -55,6 +56,20 @@ export class GetWallet {
       utxos,
       checked_at: new Date().toISOString(),
     };
+  }
+
+  async spendableInputs(id: string): Promise<SpendableInput[]> {
+    const { utxos } = await this.balance(id);
+    // 未承認の受取とお釣りは親取引が確定するまで使わない。
+    return utxos
+      .filter((u) => u.confirmations > 0 && u.value_sats > 0)
+      .map(({ txid, vout, value_sats, chain, address_index }) => ({
+        txid,
+        vout,
+        value_sats,
+        chain,
+        address_index,
+      }));
   }
 
   // いずれかのアドレスの照会に失敗した場合は、部分的な残高を返さない。
