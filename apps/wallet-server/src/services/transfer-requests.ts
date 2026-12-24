@@ -21,6 +21,16 @@ export class TransferRequests {
     return this.repository.listTransfers(wallet.id);
   }
 
+  detail(id: string, requestId: string) {
+    const { wallet } = this.addresses.read(id);
+    const request = this.repository.getTransfer(wallet.id, requestId);
+    const plan =
+      request.status === 'pending'
+        ? null
+        : this.repository.getTransferPlan(wallet.id, requestId);
+    return { ...request, network: wallet.network, plan };
+  }
+
   async prepare(id: string, requestId: string, network: string | undefined) {
     const { wallet } = this.addresses.read(id);
     if (network !== wallet.network) throw apiError('NETWORK_MISMATCH');

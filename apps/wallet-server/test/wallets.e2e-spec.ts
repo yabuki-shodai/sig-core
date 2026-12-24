@@ -388,11 +388,11 @@ describe('Bitcoin wallet registration', () => {
     expect(calls).toBe(2);
   });
 
-  describe('送金案の作成', () => {
+  describe('送金案の作成と申請詳細', () => {
     let path: string;
-    let endpoint: string;
+    let base: string;
     let requestId: string;
-    const prepare = (role = 'admin', url = endpoint) =>
+    const prepare = (role = 'admin', url = base + '/' + requestId + '/prepare') =>
       request(app.getHttpServer())
         .post(url)
         .set('X-API-Key', 'test-api-key')
@@ -403,7 +403,7 @@ describe('Bitcoin wallet registration', () => {
       path = join(dbDir, 'wallet.sqlite');
       vi.stubEnv('WALLET_DB_PATH', path);
       const { body: wallet } = await post().expect(201);
-      const base = '/wallets/' + wallet.id + '/transfer-requests';
+      base = '/wallets/' + wallet.id + '/transfer-requests';
       const { body } = await request(app.getHttpServer())
         .post(base)
         .set('X-API-Key', 'test-api-key')
@@ -416,7 +416,6 @@ describe('Bitcoin wallet registration', () => {
         })
         .expect(201);
       requestId = body.id;
-      endpoint = base + '/' + requestId + '/prepare';
       vi.stubEnv('TESTNET_ESPLORA_URL', 'https://explorer.invalid');
     });
 
@@ -452,6 +451,49 @@ describe('Bitcoin wallet registration', () => {
         db.close();
       }
     }
+
+    const read = (url: string, role: string) =>
+      request(app.getHttpServer())
+        .get(url)
+        .set('X-API-Key', 'test-api-key')
+        .set('Authorization', 'Bearer ' + role);
+
+    it('管理者と閲覧者が作成前後の申請詳細と一覧を確認できる', async () => {
+      const url = base + '/' + requestId;
+      for (const role of ['admin', 'reader']) {
+        const { body } = await read(url, role)
+          .expect('Cache-Control', 'no-store')
+          .expect(200);
+        expect(body).toMatchObject({
+          id: requestId,
+          amount_sats: 10000,
+          requested_by: 'admin',
+          status: 'pending',
+          network: 'testnet',
+          plan: null,
+        });
+      }
+      fund(20000);
+      const { body: plan } = await prepare()
+        .set('X-Bitcoin-Network', 'testnet')
+        .expect(200);
+      for (const role of ['admin', 'reader']) {
+        const { body: list } = await read(base, role).expect(200);
+        expect(list).toMatchObject([{ id: requestId, status: 'prepared' }]);
+        await read(url, role).expect(200, { ...list[0], network: 'testnet', plan });
+      }
+    });
+
+    it('未認証、権限不足、別ウォレットや存在しない申請の照会を拒否する', async () => {
+      const url = base + '/' + requestId;
+      await request(app.getHttpServer())
+        .get(url)
+        .set('X-API-Key', 'test-api-key')
+        .expect(401);
+      await read(url, 'other').expect(403);
+      await read('/wallets/other/transfer-requests/' + requestId, 'reader').expect(404);
+      await read(base + '/missing', 'admin').expect(404);
+    });
 
     it('管理者、対象ウォレット、ネットワークを照合する', async () => {
       await prepare('reader').set('X-Bitcoin-Network', 'testnet').expect(403);

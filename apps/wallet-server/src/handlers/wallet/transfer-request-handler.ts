@@ -26,6 +26,13 @@ export class TransferRequestHandler {
     return this.service.list(id);
   }
 
+  @Get(':requestId')
+  @Roles('wallet-reader', 'wallet-admin')
+  @Header('Cache-Control', 'no-store')
+  detail(@Param('id') id: string, @Param('requestId') requestId: string) {
+    return this.service.detail(id, requestId);
+  }
+
   @Post(':requestId/prepare')
   @Roles('wallet-admin')
   @HttpCode(200)
