@@ -1,4 +1,4 @@
-import { EncryptCommand, KMSClient } from '@aws-sdk/client-kms';
+import { DecryptCommand, EncryptCommand, KMSClient } from '@aws-sdk/client-kms';
 
 const client = new KMSClient({});
 
@@ -17,4 +17,15 @@ export async function encryptSeed(
     throw new Error('KMS Encrypt returned no ciphertext');
   }
   return CiphertextBlob;
+}
+
+export async function decryptSeed(keyId: string, ciphertext: Uint8Array) {
+  const { Plaintext } = await client.send(
+    new DecryptCommand({
+      KeyId: keyId,
+      EncryptionAlgorithm: 'SYMMETRIC_DEFAULT',
+      CiphertextBlob: ciphertext,
+    }),
+  );
+  return Plaintext;
 }

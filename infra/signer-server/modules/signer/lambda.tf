@@ -9,6 +9,23 @@ locals {
       Resource = local.wallet_table_arn
     }]
   }
+  # 署名専用関数の設定。既存の参照・作成関数には復号を許可しない。
+  wallet_signer = {
+    environment = {
+      BITCOIN_NETWORK   = var.bitcoin_network
+      WALLET_TABLE_NAME = local.wallet_table_name
+      WALLET_KMS_KEY_ID = local.wallet_kms_arn
+    }
+    permissions = [{
+      Effect   = "Allow"
+      Action   = ["dynamodb:GetItem"]
+      Resource = local.wallet_table_arn
+      }, {
+      Effect   = "Allow"
+      Action   = ["kms:Decrypt"]
+      Resource = local.wallet_kms_arn
+    }]
+  }
   functions = {
     wallet-get      = local.wallet_reader
     wallet-key-info = local.wallet_reader

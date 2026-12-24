@@ -1,4 +1,5 @@
 import {
+  type AttributeValue,
   ConditionalCheckFailedException,
   DynamoDBClient,
   GetItemCommand,
@@ -102,6 +103,29 @@ export async function getKeyInfo(tableName: string): Promise<KeyInfo> {
       throw new WalletError(500, 'DynamoDB GetItem failed');
     });
   if (!item) throw new WalletError(404, 'Wallet not found');
+  return readKeyInfo(item);
+}
+
+export async function getSigningWallet(tableName: string) {
+  const { Item } = await client.send(
+    new GetItemCommand({
+      TableName: tableName,
+      Key: walletKey,
+      ConsistentRead: true,
+      ProjectionExpression:
+        '#id, #network, master_fingerprint, derivation_path, account_extended_public_key, extended_public_key, encrypted_seed',
+      ExpressionAttributeNames: { '#id': 'id', '#network': 'network' },
+    }),
+  );
+  if (!Item) throw new WalletError(404, 'Wallet not found');
+  const encryptedSeed = Item.encrypted_seed?.B;
+  const extendedPublicKey = Item.extended_public_key?.S;
+  if (!encryptedSeed?.length || !extendedPublicKey)
+    throw new WalletError(409, 'Signing wallet unavailable');
+  return { info: readKeyInfo(Item), encryptedSeed, extendedPublicKey };
+}
+
+function readKeyInfo(item: Record<string, AttributeValue>): KeyInfo {
   const id = item.id?.S;
   const network = item.network?.S;
   const master_fingerprint = item.master_fingerprint?.S;
