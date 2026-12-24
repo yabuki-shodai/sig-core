@@ -4,6 +4,7 @@ import { BadRequestException, ConflictException, Inject, Injectable } from '@nes
 import { buildPsbt, isRecipientAddress, outputScript } from 'bitcoin';
 import { randomUUID } from 'node:crypto';
 import { selectCoins } from './coin-selection.ts';
+import { CollectSignatures } from './collect-signatures.ts';
 import { GetWallet } from './get-wallet.ts';
 import type { ApprovalTarget, BitcoinNetwork, TransferPlan } from 'types';
 import type { TransferInput, TransferRequest } from '../dto/transfer-request.ts';
@@ -13,6 +14,7 @@ import { WalletAddresses } from './wallet-addresses.ts';
 @Injectable()
 export class TransferRequests {
   constructor(
+    @Inject(CollectSignatures) private readonly signatures: CollectSignatures,
     @Inject(ApprovalClient) private readonly approvals: ApprovalClient,
     @Inject(GetWallet) private readonly getWallet: GetWallet,
     @Inject(WalletAddresses) private readonly addresses: WalletAddresses,
@@ -70,6 +72,19 @@ export class TransferRequests {
     return this.detail(id, requestId);
   }
 
+  async sign(id: string, requestId: string, network: string | undefined) {
+    const request = this.detail(id, requestId);
+    if (request.network !== network) throw apiError('NETWORK_MISMATCH');
+    if (request.status !== 'approved' && request.status !== 'signing')
+      throw new ConflictException();
+    const { a, b } = this.repository.get(id);
+    await this.signatures.collect({
+      target: approvalTarget(request),
+      signers: { A: a, B: b },
+    });
+    return this.detail(id, requestId);
+  }
+
   async prepare(id: string, requestId: string, network: string | undefined) {
     const { wallet } = this.addresses.read(id);
     if (network !== wallet.network) throw apiError('NETWORK_MISMATCH');
@@ -113,7 +128,8 @@ export class TransferRequests {
       throw new BadRequestException('Invalid amount');
     if (!Number.isSafeInteger(fee_rate_sat_vb) || fee_rate_sat_vb <= 0)
       throw new BadRequestException('Invalid fee rate');
-    return this.repository.createTransfer(wallet.id, username, input);
+    const request = this.repository.createTransfer(wallet.id, username, input);
+    return { ...request, signatures: { A: 'pending', B: 'pending' } };
   }
 }
 

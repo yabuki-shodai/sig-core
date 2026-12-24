@@ -564,6 +564,95 @@ describe('Bitcoin wallet registration', () => {
       }
     });
 
+    it('承認再照合後に不足分だけ署名を取得し、重複・誤署名・並行操作を処理する', async () => {
+      const url = base + '/' + requestId;
+      const sign = (role = 'admin', network = 'testnet') =>
+        prepare(role, url + '/sign').set('X-Bitcoin-Network', network);
+      await sign('reader').expect(403);
+      await sign('admin', 'mainnet').expect(409);
+      await sign().expect(409);
+      fund(20000);
+      const { body: plan } = await prepare().set('X-Bitcoin-Network', 'testnet').expect(200);
+      vi.stubEnv('APPROVAL_API_ORIGIN', 'https://approval.invalid');
+      vi.stubEnv('APPROVAL_WALLET_TOKEN', 'test-wallet');
+      let target: Record<string, unknown> = {};
+      const decisions = ['one', 'two'].map((username) => ({
+        username, decision: 'approve', decided_at: new Date().toISOString(),
+      }));
+
+      // fixture(1), fixture(2) の 0/0、20,000 sat の単一入力に対する固定署名。
+      const signedA = {
+        request_id: requestId, plan_id: plan.id, signer_id: a.id,
+        signatures: [{
+          input_index: 0,
+          public_key: '02245dd8963d28991e66137afbb42ae75376314c61d278e50e1994d6518ea9e998',
+          signature: '3045022100c0ef736d0cb23138c9093cdc11a217399cf6931bac2065185f112fce87c3ee600220061b2db1655eee7d113332bbed8b7861c6897934461cfc64bc8a4d5f456d75cb01',
+        }],
+      };
+      const signedB = {
+        request_id: requestId, plan_id: plan.id, signer_id: b.id,
+        signatures: [{
+          input_index: 0,
+          public_key: '02d5ff1d4aa86563dfcf335214c9ad4b0028e73652dd5bf3e86066f45e8e870cba',
+          signature: '3045022100b594db67cd48293fe3762c4db310cbc7785fbac9d51d072f265361759871153802202fa917ee94bca7423587d5c0fe18ddf0a483096c0f70e1dd6b2507508222333801',
+        }],
+      };
+      const approve = vi.fn(() => Response.json({ ...target, status: 'approved', decisions }));
+      const signerA = vi.fn(() => Response.json(signedA));
+      const signerB = vi.fn(() => Response.json(signedB));
+      vi.stubGlobal('fetch', async (req: Request | string, init?: RequestInit) => {
+        if (typeof req === 'string') {
+          if (typeof init?.body === 'string') {
+            target = JSON.parse(init.body);
+            return Response.json({ ...target, status: 'pending', decisions: [] });
+          }
+          return approve();
+        }
+        expect(req.method).toBe('POST');
+        expect(req.headers.get('authorization')).toContain('/execute-api/aws4_request');
+        expect(await req.json()).toEqual({ target, signers: { A: a, B: b } });
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        if (req.url === 'https://a.invalid/dev/wallet/sign') return signerA();
+        expect(req.url).toBe('https://b.invalid/dev/wallet/sign');
+        return signerB();
+      });
+      await prepare('admin', url + '/submit').set('X-Bitcoin-Network', 'testnet').expect(200);
+      await sign().expect(409);
+      await prepare('admin', url + '/sync').set('X-Bitcoin-Network', 'testnet').expect(200);
+      approve.mockReturnValueOnce(new Response(null, { status: 503 }));
+      await sign().expect(503);
+      approve.mockReturnValueOnce(Response.json({ ...target, status: 'pending', decisions: [] }));
+      await sign().expect(409);
+      expect(signerA).not.toHaveBeenCalled();
+      expect(signerB).not.toHaveBeenCalled();
+
+      signerB.mockReturnValueOnce(new Response(null, { status: 503 }));
+      await sign().expect(503);
+      const partial = (await read(url, 'reader').expect(200)).body;
+      expect(partial).toMatchObject({ status: 'signing', signatures: { A: 'signed', B: 'failed' } });
+      expect(JSON.stringify(partial)).not.toContain(signedA.signatures[0].signature);
+      signerB.mockReturnValueOnce(Response.json(signedA));
+      await sign().expect(503);
+      signerB.mockReturnValueOnce(Response.json({ ...signedB, plan_id: 'wrong' }));
+      await sign().expect(503);
+      expect((await read(base, 'reader')).body[0].signatures).toEqual(partial.signatures);
+
+      const results = await Promise.all([sign().expect(200), sign().expect(200)]);
+      for (const result of results) {
+        expect(result.body.signatures).toEqual({ A: 'signed', B: 'signed' });
+        expect(result.text).not.toContain(signedB.signatures[0].signature);
+      }
+      expect(signerA).toHaveBeenCalledTimes(1);
+      expect(signerB).toHaveBeenCalledTimes(4);
+      const db = new DatabaseSync(path, { readOnly: true });
+      try {
+        const rows = db.prepare('SELECT response FROM transfer_signatures WHERE plan_id=? ORDER BY slot').all(plan.id);
+        expect(rows.map((row) => JSON.parse(String(row.response)))).toEqual([signedA, signedB]);
+      } finally {
+        db.close();
+      }
+    });
+
     it('管理者と閲覧者が作成前後の申請詳細と一覧を確認できる', async () => {
       const url = base + '/' + requestId;
       for (const role of ['admin', 'reader']) {

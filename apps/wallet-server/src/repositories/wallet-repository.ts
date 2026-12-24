@@ -11,7 +11,7 @@ import type {
   TransferRequest,
 } from '../dto/transfer-request.ts';
 import type { WalletResponse } from '../dto/wallet-response.ts';
-import type { KeyInfo, SpendableInput, TransferPlan, TransferStatus } from 'types';
+import type { KeyInfo, SigningResponse, SpendableInput, TransferPlan, TransferStatus } from 'types';
 
 import { canTransitionTransfer } from '../services/transfer-states.ts';
 import { bitcoinNetwork } from '../configs/bitcoin.ts';
@@ -38,6 +38,13 @@ const schema = (network: ReturnType<typeof bitcoinNetwork>) => `
     id TEXT GENERATED ALWAYS AS (json_extract(plan, '$.id')) UNIQUE NOT NULL,
     CHECK(json_extract(plan, '$.network') IS '${network}'),
     CHECK(json_array_length(plan, '$.inputs') IS NOT NULL AND json_array_length(plan, '$.inputs')>0)
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS transfer_signatures (
+    plan_id TEXT NOT NULL REFERENCES transfer_plans(id),
+    slot TEXT NOT NULL CHECK(slot IN ('A','B')),
+    response TEXT CHECK(response IS NULL OR json_valid(response)),
+    signer_id TEXT GENERATED ALWAYS AS (json_extract(response, '$.signer_id')),
+    PRIMARY KEY(plan_id,slot), UNIQUE(plan_id,signer_id)
   ) STRICT;
   CREATE TABLE IF NOT EXISTS reserved_inputs (
     network TEXT NOT NULL CHECK(network='${network}'),
@@ -74,6 +81,24 @@ const schema = (network: ReturnType<typeof bitcoinNetwork>) => `
     PRIMARY KEY(wallet_id,chain,address_index)
   ) STRICT;
 `;
+
+// 一覧と詳細は署名の有無だけを取得し、署名データを応答に含めない。
+const transferQuery = `
+  SELECT r.*,
+    CASE WHEN a.slot IS NULL THEN 'pending' WHEN a.response IS NULL THEN 'failed' ELSE 'signed' END AS slot_a,
+    CASE WHEN b.slot IS NULL THEN 'pending' WHEN b.response IS NULL THEN 'failed' ELSE 'signed' END AS slot_b
+  FROM transfer_requests r
+  LEFT JOIN transfer_plans p ON p.request_id=r.id
+  LEFT JOIN transfer_signatures a ON a.plan_id=p.id AND a.slot='A'
+  LEFT JOIN transfer_signatures b ON b.plan_id=p.id AND b.slot='B'
+`;
+
+function withSignatures(row: Record<string, unknown>) {
+  const { slot_a, slot_b, ...request } = row;
+  return { ...request, signatures: { A: slot_a, B: slot_b } } as TransferRequest & {
+    signatures: Record<'A' | 'B', 'pending' | 'failed' | 'signed'>;
+  };
+}
 
 @Injectable()
 export class WalletRepository implements OnModuleDestroy {
@@ -119,18 +144,40 @@ export class WalletRepository implements OnModuleDestroy {
 
   listTransfers(walletId: string) {
     return this.db
-      .prepare(
-        'SELECT * FROM transfer_requests WHERE wallet_id=? ORDER BY rowid DESC',
-      )
-      .all(walletId) as TransferRequest[];
+      .prepare(transferQuery + ' WHERE r.wallet_id=? ORDER BY r.rowid DESC')
+      .all(walletId)
+      .map(withSignatures);
   }
 
   getTransfer(walletId: string, requestId: string) {
     const request = this.db
-      .prepare('SELECT * FROM transfer_requests WHERE wallet_id=? AND id=?')
+      .prepare(transferQuery + ' WHERE r.wallet_id=? AND r.id=?')
       .get(walletId, requestId);
     if (!request) throw new NotFoundException();
-    return request as TransferRequest;
+    return withSignatures(request);
+  }
+
+  getSignatures(planId: string) {
+    const rows = this.db.prepare(
+      'SELECT slot, response FROM transfer_signatures WHERE plan_id=? AND response IS NOT NULL',
+    ).all(planId);
+    const signatures: Partial<Record<'A' | 'B', SigningResponse>> = {};
+    for (const row of rows) {
+      if (row.slot === 'A' || row.slot === 'B')
+        signatures[row.slot] = JSON.parse(String(row.response)) as SigningResponse;
+    }
+    return signatures;
+  }
+
+  saveSignature(requestId: string, planId: string, slot: 'A' | 'B', response: SigningResponse | null) {
+    // 別の実行で署名が保存済みなら、遅れて届いた失敗通知で上書きしない。
+    const result = this.db.prepare(`
+      INSERT INTO transfer_signatures(plan_id, slot, response)
+      SELECT p.id, ?, ? FROM transfer_plans p JOIN transfer_requests r ON r.id=p.request_id
+      WHERE r.id=? AND p.id=? AND r.status='signing'
+      ON CONFLICT(plan_id, slot) DO UPDATE SET response=COALESCE(transfer_signatures.response, excluded.response)
+    `).run(slot, response && JSON.stringify(response), requestId, planId);
+    if (!result.changes) throw new ConflictException('Transfer status changed');
   }
 
   getTransferPlan(walletId: string, requestId: string): TransferPlan | null {
