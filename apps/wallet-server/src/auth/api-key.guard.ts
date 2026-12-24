@@ -1,9 +1,5 @@
-import {
-  CanActivate,
-  ExecutionContext,
-  Injectable,
-  UnauthorizedException,
-} from '@nestjs/common';
+import { apiError } from '../errors/api-error.ts';
+import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common';
 import { timingSafeEqual } from 'node:crypto';
 import type { Request } from 'express';
 
@@ -21,7 +17,7 @@ export class ApiKeyGuard implements CanActivate {
     const request = context.switchToHttp().getRequest<Request>();
     const key = Buffer.from(request.get('X-API-Key') ?? '');
     if (key.length !== this.key.length || !timingSafeEqual(key, this.key))
-      throw new UnauthorizedException();
+      throw apiError('API_KEY_INVALID');
     return true;
   }
 }

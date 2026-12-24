@@ -1,9 +1,5 @@
-import {
-  BadRequestException,
-  ServiceUnavailableException,
-  Inject,
-  Injectable,
-} from '@nestjs/common';
+import { apiError } from '../errors/api-error.ts';
+import { BadRequestException, Inject, Injectable } from '@nestjs/common';
 import { EsploraClient } from '../clients/esplora-client.ts';
 import type { Stats, Entry, Transaction } from '../dto/esplora-response.ts';
 import { WalletAddresses } from './wallet-addresses.ts';
@@ -49,8 +45,7 @@ export class GetWallet {
       })),
     );
     const unique = new Set(utxos.map((u) => u.txid + ':' + u.vout));
-    if (unique.size !== utxos.length)
-      throw new ServiceUnavailableException('Duplicate UTXO');
+    if (unique.size !== utxos.length) throw apiError('EXPLORER_UNAVAILABLE');
     return {
       network: wallet.network,
       address,
@@ -69,12 +64,11 @@ export class GetWallet {
       this.esplora.getUtxos(address),
     ]);
     if (stats?.address !== address || !Array.isArray(outputs))
-      throw new ServiceUnavailableException();
+      throw apiError('EXPLORER_UNAVAILABLE');
     const confirmed = this.integer(this.net(stats.chain_stats));
     const pending = this.net(stats.mempool_stats);
     const total = outputs.reduce((sum, u) => sum + this.integer(u?.value), 0);
-    if (total !== confirmed + pending)
-      throw new ServiceUnavailableException('Inconsistent UTXOs');
+    if (total !== confirmed + pending) throw apiError('EXPLORER_UNAVAILABLE');
     return { confirmed, pending, outputs };
   }
 
@@ -93,7 +87,7 @@ export class GetWallet {
         : this.esplora.getTransactions(address, after),
       this.esplora.getBlockHeight(),
     ]);
-    if (!Array.isArray(history)) throw new ServiceUnavailableException();
+    if (!Array.isArray(history)) throw apiError('EXPLORER_UNAVAILABLE');
     const transactions = history.map((tx) => this.transaction(tx, tip, owned));
     // Esplora は未承認分とは別に、承認済み取引を最大25件返す。
     const confirmed = transactions.filter((tx) => tx.confirmations > 0);
@@ -119,17 +113,17 @@ export class GetWallet {
         queries.map((q) => this.esplora.getTransactions(q.address, q.cursor)),
       );
       const more = pages.flatMap((page, i) => {
-        if (!Array.isArray(page)) throw new ServiceUnavailableException();
+        if (!Array.isArray(page)) throw apiError('EXPLORER_UNAVAILABLE');
         for (const tx of page) {
           if (!tx?.status || !this.txid.test(tx.txid))
-            throw new ServiceUnavailableException();
+            throw apiError('EXPLORER_UNAVAILABLE');
           seen.set(tx.txid, tx);
         }
         const confirmed = page.filter((tx) => tx.status.confirmed);
         const last = confirmed.at(-1);
         if (confirmed.length !== 25 || !last) return [];
         if (last.txid === queries[i].cursor)
-          throw new ServiceUnavailableException();
+          throw apiError('EXPLORER_UNAVAILABLE');
         return [
           {
             address: queries[i].address,
@@ -166,7 +160,7 @@ export class GetWallet {
 
   private integer(value: number) {
     if (!Number.isSafeInteger(value) || value < 0)
-      throw new ServiceUnavailableException('Invalid explorer value');
+      throw apiError('EXPLORER_UNAVAILABLE');
     return value;
   }
 
@@ -184,12 +178,12 @@ export class GetWallet {
       !this.txid.test(item.txid) ||
       typeof item.status?.confirmed !== 'boolean'
     )
-      throw new ServiceUnavailableException('Invalid transaction');
+      throw apiError('EXPLORER_UNAVAILABLE');
     const height = item.status.confirmed
       ? this.integer(item.status.block_height)
       : null;
     if (height !== null && height > this.integer(tip))
-      throw new ServiceUnavailableException();
+      throw apiError('EXPLORER_UNAVAILABLE');
     const confirmations = height === null ? 0 : tip - height + 1;
     return { txid: item.txid, confirmations };
   }
@@ -198,17 +192,17 @@ export class GetWallet {
   private transaction(tx: Transaction, tip: number, owned: Set<string>) {
     const entry = this.entry(tx, tip);
     if (!Array.isArray(tx.vin) || !Array.isArray(tx.vout))
-      throw new ServiceUnavailableException();
+      throw apiError('EXPLORER_UNAVAILABLE');
     let spent = 0;
     let received = 0;
     for (const vin of tx.vin) {
       if (vin?.is_coinbase) continue;
-      if (!vin?.prevout) throw new ServiceUnavailableException();
+      if (!vin?.prevout) throw apiError('EXPLORER_UNAVAILABLE');
       if (owned.has(vin.prevout.scriptpubkey_address ?? ''))
         spent += this.integer(vin.prevout.value);
     }
     for (const output of tx.vout) {
-      if (!output) throw new ServiceUnavailableException();
+      if (!output) throw apiError('EXPLORER_UNAVAILABLE');
       if (owned.has(output.scriptpubkey_address ?? ''))
         received += this.integer(output.value);
     }

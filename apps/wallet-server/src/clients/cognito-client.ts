@@ -1,3 +1,4 @@
+import { apiError } from '../errors/api-error.ts';
 import {
   AssociateSoftwareTokenCommand,
   CognitoIdentityProviderClient,
@@ -14,7 +15,6 @@ import {
   HttpException,
   Inject,
   Injectable,
-  ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { createHmac } from 'node:crypto';
@@ -67,7 +67,7 @@ export class CognitoClient {
         case 'LimitExceededException':
           throw new HttpException('Too many attempts', 429);
         default:
-          throw new ServiceUnavailableException();
+          throw apiError('AUTH_UNAVAILABLE');
       }
     }
   }
@@ -98,7 +98,7 @@ export class CognitoClient {
         ),
       );
       if (!setup.SecretCode || !setup.Session)
-        throw new ServiceUnavailableException();
+        throw apiError('AUTH_UNAVAILABLE');
       return { step, user, session: setup.Session, secret: setup.SecretCode };
     }
     if (step === 'NEW_PASSWORD_REQUIRED' || step === 'SOFTWARE_TOKEN_MFA')

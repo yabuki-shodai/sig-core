@@ -1,7 +1,7 @@
+import { apiError } from '../errors/api-error.ts';
 import {
   ForbiddenException,
   Injectable,
-  ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { CognitoJwtVerifier } from 'aws-jwt-verify';
@@ -28,7 +28,7 @@ export class Access {
         error instanceof JwksValidationError ||
         error instanceof JwkValidationError
       )
-        throw new ServiceUnavailableException();
+        throw apiError('AUTH_UNAVAILABLE');
       throw new UnauthorizedException();
     });
     if (!Number.isSafeInteger(claims.exp) || claims.exp <= Date.now() / 1000)

@@ -233,6 +233,7 @@ describe('wallet with change', () => {
     responses[changePath + '/utxo'] = [{ txid, status, vout: 1, value: 50 }];
     await expect(service.balance(wallet)).rejects.toMatchObject({
       status: 503,
+      response: { code: 'EXPLORER_UNAVAILABLE' },
     });
     delete responses[changePath];
     await expect(service.balance(wallet)).rejects.toMatchObject({
