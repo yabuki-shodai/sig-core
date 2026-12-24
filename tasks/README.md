@@ -26,15 +26,15 @@
 - [x] [017 承認待ち一覧と詳細のAPIを作る](017-approval-read.md)
 - [x] [018 承認・却下を記録して結果を確定する](018-approval-decision.md)
 - [x] [019 承認管理画面にログイン機能を追加する](019-approval-login.md)
-- [ ] [020 承認管理画面から承認・却下する](020-approval-review.md)
-- [ ] [021 承認結果を送金申請に反映する](021-sync-approval.md)
+- [x] [020 承認管理画面から承認・却下する](020-approval-review.md)
+- [x] [021 承認結果を送金申請に反映する](021-sync-approval.md)
 
 ## 2-of-2署名
 
 - [x] [022 Signerへの署名依頼と応答の型を決める](022-signer-contract.md)
 - [x] [023 署名時に自分の鍵を利用できるようにする](023-signer-key-access.md)
-- [ ] [024 Signer自身が承認結果を照合する](024-signer-approval.md)
-- [ ] [025 SignerでPSBTと送金案の一致を確認する](025-signer-transaction.md)
+- [x] [024 Signer自身が承認結果を照合する](024-signer-approval.md)
+- [x] [025 SignerでPSBTと送金案の一致を確認する](025-signer-transaction.md)
 - [ ] [026 Signerごとに部分署名を作成する](026-partial-signature.md)
 - [ ] [027 Signer A・Bの署名APIを公開する](027-signer-api.md)
 - [ ] [028 承認済み送金案の署名を収集する](028-collect-signatures.md)
@@ -54,5 +54,5 @@
 - [ ] [036 Testnetで実入金と残高反映を確認する](036-verify-deposit.md)
 - [ ] [037 Testnetで申請から着金確認まで通す](037-transfer-e2e.md)
 - [ ] [038 異常時に送金が成立しないことを確認する](038-transfer-failures.md)
-- [ ] [039 復旧に必要なデータと手順を整理する](039-recovery-procedure.md)
+- [x] [039 復旧に必要なデータと手順を整理する](039-recovery-procedure.md)
 - [ ] [040 本番入金前に復旧試験を実施する](040-recovery-drill.md)
