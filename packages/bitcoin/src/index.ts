@@ -55,3 +55,4 @@ export function multisigAddress(a: KeyInfo, b: KeyInfo, chain: 0 | 1, index: num
 }
 
 export { isRecipientAddress, outputScript } from "./address.ts";
+export { estimateFee } from "./fee.ts";
