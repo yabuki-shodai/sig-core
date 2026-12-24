@@ -1,4 +1,5 @@
 import { apiError } from '../errors/api-error.ts';
+import type { BitcoinNetwork } from 'types';
 import { Injectable } from '@nestjs/common';
 import { bitcoinNetwork } from '../configs/bitcoin.ts';
 import type {
@@ -6,6 +7,18 @@ import type {
   Utxo,
   Transaction,
 } from '../dto/esplora-response.ts';
+
+// すでに受理された可能性のある競合・残高不足・ポリシー拒否は含めない。
+const invalidTransaction = new Set([
+  'TX decode failed',
+  'bad-txns-vin-empty',
+  'bad-txns-vout-empty',
+  'bad-txns-inputs-duplicate',
+  'bad-txns-vout-negative',
+  'bad-txns-vout-toolarge',
+  'bad-txns-txouttotal-toolarge',
+  'bad-txns-prevout-null',
+]);
 
 @Injectable()
 export class EsploraClient {
@@ -17,6 +30,53 @@ export class EsploraClient {
     const base = url?.trim().replace(/\/+$/, '');
     if (!base) throw apiError('EXPLORER_UNAVAILABLE');
     return base;
+  }
+
+  assertBroadcastConfigured(network: BitcoinNetwork) {
+    if (network !== bitcoinNetwork()) throw apiError('NETWORK_MISMATCH');
+    const base = this.baseUrl;
+    if (!URL.canParse(base)) throw apiError('EXPLORER_UNAVAILABLE');
+    const url = new URL(base);
+    const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+    if (
+      url.username ||
+      url.password ||
+      url.href.includes('?') ||
+      url.href.includes('#') ||
+      (url.protocol !== 'https:' && !(local && url.protocol === 'http:'))
+    )
+      throw apiError('EXPLORER_UNAVAILABLE');
+  }
+
+  async broadcast(
+    network: BitcoinNetwork,
+    { txid, raw_tx }: { txid: string; raw_tx: string },
+  ): Promise<'accepted' | 'rejected' | 'unknown'> {
+    this.assertBroadcastConfigured(network);
+    if (!/^[a-f0-9]{64}$/.test(txid) || !/^(?:[a-f0-9]{2})+$/i.test(raw_tx))
+      return 'rejected';
+    try {
+      const response = await fetch(this.baseUrl + '/tx', {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain' },
+        body: raw_tx,
+        redirect: 'error',
+        signal: AbortSignal.timeout(10000),
+      });
+      const result = (await response.text()).trim();
+      if (response.status === 200 && result === txid) return 'accepted';
+      if (
+        response.status === 400 &&
+        invalidTransaction.has(
+          result.replace(/^sendrawtransaction RPC error: /, ''),
+        )
+      )
+        return 'rejected';
+      return 'unknown';
+    } catch {
+      // 送信後の切断やタイムアウトでは入力予約を維持し、保存済みtxidで照会する。
+      return 'unknown';
+    }
   }
 
   // 承認済みと未承認の入出金集計を取得する。
