@@ -13,26 +13,26 @@
 - [x] [007 複数申請によるUTXOの二重使用を防ぐ](007-reserve-inputs.md)
 - [x] [008 送金案にお釣りアドレスを割り当てる](008-bind-change.md)
 - [x] [009 未署名PSBTを生成する](009-build-psbt.md)
-- [ ] [010 申請から送金案を作成して保存する](010-prepare-transfer.md)
-- [ ] [011 送金申請の詳細取得APIを作る](011-transfer-detail.md)
-- [ ] [012 管理画面で送金案を作成・確認する](012-review-transfer.md)
+- [x] [010 申請から送金案を作成して保存する](010-prepare-transfer.md)
+- [x] [011 送金申請の詳細取得APIを作る](011-transfer-detail.md)
+- [x] [012 管理画面で送金案を作成・確認する](012-review-transfer.md)
 
 ## 承認
 
 - [x] [013 業務上の承認条件を決める](013-approval-rules.md)
 - [x] [014 承認APIに認証と権限確認を実装する](014-approval-auth.md)
-- [ ] [015 承認対象と判断履歴を保存する](015-approval-storage.md)
-- [ ] [016 送金案を承認待ちにする](016-submit-approval.md)
-- [ ] [017 承認待ち一覧と詳細のAPIを作る](017-approval-read.md)
-- [ ] [018 承認・却下を記録して結果を確定する](018-approval-decision.md)
+- [x] [015 承認対象と判断履歴を保存する](015-approval-storage.md)
+- [x] [016 送金案を承認待ちにする](016-submit-approval.md)
+- [x] [017 承認待ち一覧と詳細のAPIを作る](017-approval-read.md)
+- [x] [018 承認・却下を記録して結果を確定する](018-approval-decision.md)
 - [x] [019 承認管理画面にログイン機能を追加する](019-approval-login.md)
 - [ ] [020 承認管理画面から承認・却下する](020-approval-review.md)
 - [ ] [021 承認結果を送金申請に反映する](021-sync-approval.md)
 
 ## 2-of-2署名
 
-- [ ] [022 Signerへの署名依頼と応答の型を決める](022-signer-contract.md)
-- [ ] [023 署名時に自分の鍵を利用できるようにする](023-signer-key-access.md)
+- [x] [022 Signerへの署名依頼と応答の型を決める](022-signer-contract.md)
+- [x] [023 署名時に自分の鍵を利用できるようにする](023-signer-key-access.md)
 - [ ] [024 Signer自身が承認結果を照合する](024-signer-approval.md)
 - [ ] [025 SignerでPSBTと送金案の一致を確認する](025-signer-transaction.md)
 - [ ] [026 Signerごとに部分署名を作成する](026-partial-signature.md)
