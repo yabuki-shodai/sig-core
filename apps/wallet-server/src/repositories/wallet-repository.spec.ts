@@ -109,4 +109,62 @@ describe('送金申請の保存', () => {
     ).toThrow(ConflictException);
     expect(repo.getTransfer('w', 'r').status).toBe('prepared');
   });
+
+  it('同じ出力を予約できず、先に確保した別の出力も巻き戻す', () => {
+    const second = other.createTransfer('w', 'admin', repo.getTransfer('w', 'r'));
+    const input = plan.inputs[0];
+    const free = { ...input, vout: 1 };
+    const duplicate = { ...input, txid: input.txid.toUpperCase() };
+    expect(other.unreservedInputs([duplicate])).toEqual([duplicate]);
+    repo.saveTransferPlan('w', 'r', () => plan);
+    expect(() =>
+      other.saveTransferPlan('w', second.id, () => ({
+        ...plan,
+        id: 'plan-2',
+        inputs: [free, duplicate],
+      })),
+    ).toThrow(ConflictException);
+    expect(other.getTransfer('w', second.id).status).toBe('pending');
+    expect(other.getTransferPlan('w', second.id)).toBeNull();
+    expect(repo.unreservedInputs([free, duplicate])).toEqual([free]);
+  });
+
+  it('却下した申請の入力だけを解放して再利用できる', () => {
+    const second = repo.createTransfer('w', 'admin', repo.getTransfer('w', 'r'));
+    repo.saveTransferPlan('w', 'r', () => plan);
+    repo.transitionTransfer('w', 'r', 'prepared', 'awaiting_approval');
+    expect(repo.unreservedInputs(plan.inputs)).toEqual([]);
+    repo.transitionTransfer('w', 'r', 'awaiting_approval', 'rejected');
+    expect(other.unreservedInputs(plan.inputs)).toEqual(plan.inputs);
+    other.saveTransferPlan('w', second.id, () => ({ ...plan, id: 'plan-2' }));
+    expect(repo.unreservedInputs(plan.inputs)).toEqual([]);
+  });
+
+  it('送信結果不明や確定失敗では別接続からも再利用できない', () => {
+    repo.saveTransferPlan('w', 'r', () => plan);
+    repo.transitionTransfer('w', 'r', 'prepared', 'awaiting_approval');
+    repo.transitionTransfer('w', 'r', 'awaiting_approval', 'approved');
+    repo.transitionTransfer('w', 'r', 'approved', 'signing');
+    repo.transitionTransfer('w', 'r', 'signing', 'signed');
+    repo.transitionTransfer('w', 'r', 'signed', 'broadcasting');
+    repo.transitionTransfer('w', 'r', 'broadcasting', 'broadcast_unknown');
+    expect(other.unreservedInputs(plan.inputs)).toEqual([]);
+    repo.transitionTransfer('w', 'r', 'broadcast_unknown', 'failed');
+    expect(other.unreservedInputs(plan.inputs)).toEqual([]);
+  });
+
+  it('予約テーブル導入前の送金案は再起動時に全入力を予約する', () => {
+    const db = new DatabaseSync(join(dir, 'wallet.sqlite'));
+    db.exec(`
+      CREATE TABLE transfer_plans (request_id TEXT PRIMARY KEY, plan TEXT NOT NULL) STRICT;
+      UPDATE transfer_requests SET status='prepared' WHERE id='r';
+    `);
+    const inputs = [plan.inputs[0], { ...plan.inputs[0], vout: 1 }];
+    db.prepare("INSERT INTO transfer_plans VALUES('r', ?)").run(
+      JSON.stringify({ ...plan, inputs }),
+    );
+    db.close();
+    expect(repo.unreservedInputs(inputs)).toEqual([]);
+    expect(other.unreservedInputs(inputs)).toEqual([]);
+  });
 });

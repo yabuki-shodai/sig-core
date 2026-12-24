@@ -11,7 +11,7 @@ import type {
   TransferRequest,
 } from '../dto/transfer-request.ts';
 import type { WalletResponse } from '../dto/wallet-response.ts';
-import type { KeyInfo, TransferPlan, TransferStatus } from 'types';
+import type { KeyInfo, SpendableInput, TransferPlan, TransferStatus } from 'types';
 
 import { canTransitionTransfer } from '../services/transfer-states.ts';
 import { bitcoinNetwork } from '../configs/bitcoin.ts';
@@ -39,6 +39,28 @@ const schema = (network: ReturnType<typeof bitcoinNetwork>) => `
     CHECK(json_extract(plan, '$.network') IS '${network}'),
     CHECK(json_array_length(plan, '$.inputs') IS NOT NULL AND json_array_length(plan, '$.inputs')>0)
   ) STRICT;
+  CREATE TABLE IF NOT EXISTS reserved_inputs (
+    network TEXT NOT NULL CHECK(network='${network}'),
+    txid TEXT NOT NULL CHECK(length(txid)=64 AND txid NOT GLOB '*[^0-9a-f]*'),
+    vout INTEGER NOT NULL CHECK(vout BETWEEN 0 AND 4294967295),
+    request_id TEXT NOT NULL REFERENCES transfer_plans(request_id),
+    PRIMARY KEY(network, txid, vout)
+  ) STRICT;
+  CREATE INDEX IF NOT EXISTS reserved_inputs_request ON reserved_inputs(request_id);
+  CREATE TRIGGER IF NOT EXISTS release_rejected_inputs
+  AFTER UPDATE OF status ON transfer_requests WHEN NEW.status='rejected'
+  BEGIN
+    DELETE FROM reserved_inputs WHERE request_id=NEW.id;
+  END;
+
+  -- 予約テーブル導入前の案を復元する。競合する既存案は起動時に検出する。
+  INSERT INTO reserved_inputs(network, txid, vout, request_id)
+  SELECT json_extract(p.plan, '$.network'), lower(json_extract(i.value, '$.txid')),
+         json_extract(i.value, '$.vout'), p.request_id
+  FROM transfer_plans p JOIN transfer_requests r ON r.id=p.request_id,
+       json_each(p.plan, '$.inputs') i
+  WHERE r.status!='rejected'
+    AND NOT EXISTS (SELECT 1 FROM reserved_inputs WHERE request_id=p.request_id);
   CREATE TABLE IF NOT EXISTS wallet_signers (
     wallet_id TEXT NOT NULL REFERENCES wallets(id), slot TEXT NOT NULL CHECK(slot IN ('A','B')),
     signer_wallet_id TEXT NOT NULL, master_fingerprint TEXT NOT NULL,
@@ -122,6 +144,16 @@ export class WalletRepository implements OnModuleDestroy {
     return row ? (JSON.parse(String(row.plan)) as TransferPlan) : null;
   }
 
+  unreservedInputs(inputs: SpendableInput[]) {
+    const reserved = this.db.prepare(
+      'SELECT 1 FROM reserved_inputs WHERE network=? AND txid=? AND vout=?',
+    );
+    const network = bitcoinNetwork();
+    return inputs.filter(
+      ({ txid, vout }) => !reserved.get(network, txid.toLowerCase(), vout),
+    );
+  }
+
   saveTransferPlan(
     walletId: string,
     requestId: string,
@@ -138,6 +170,14 @@ export class WalletRepository implements OnModuleDestroy {
         requestId,
         JSON.stringify(plan),
       );
+      const reserve = db.prepare(
+        `INSERT INTO reserved_inputs(network, txid, vout, request_id)
+         VALUES(?, ?, ?, ?) ON CONFLICT(network, txid, vout) DO NOTHING`,
+      );
+      for (const { txid, vout } of plan.inputs) {
+        const result = reserve.run(plan.network, txid.toLowerCase(), vout, requestId);
+        if (!result.changes) throw new ConflictException('Input already reserved');
+      }
       db.exec('COMMIT');
       return plan;
     } catch (error) {
