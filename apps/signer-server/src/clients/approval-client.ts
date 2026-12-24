@@ -1,3 +1,4 @@
+import { approvalToken } from './ssm-client.ts';
 import { WalletError } from '../errors/wallet-error.ts';
 
 export async function getApproval(
@@ -9,14 +10,9 @@ export async function getApproval(
     throw new WalletError(409, 'Invalid approval identifier');
   try {
     const origin = new URL(process.env.APPROVAL_API_ORIGIN ?? '');
-    const token = process.env.APPROVAL_SIGNER_TOKEN;
-    if (
-      origin.protocol !== 'https:' ||
-      origin.href !== origin.origin + '/' ||
-      !token ||
-      /\s/.test(token)
-    )
+    if (origin.protocol !== 'https:' || origin.href !== origin.origin + '/')
       throw new Error('Invalid approval settings');
+    const token = await approvalToken();
     const response = await fetch(
       origin.origin + '/internal/approvals/' + requestId + '/' + planId,
       {

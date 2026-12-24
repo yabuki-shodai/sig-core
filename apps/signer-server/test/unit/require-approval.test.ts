@@ -1,3 +1,8 @@
+import {
+  GetParameterCommand,
+  SSMClient,
+  type GetParameterCommandOutput,
+} from '@aws-sdk/client-ssm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApprovalTarget } from 'types';
 import { requireApproval } from '../../src/services/require-approval.ts';
@@ -35,13 +40,22 @@ const second = { ...first, username: 'carol' };
 const approved = { ...target, status: 'approved', decisions: [first, second] };
 const lookup = vi.fn<typeof fetch>();
 
+const ssm: {
+  send: (command: GetParameterCommand) => Promise<GetParameterCommandOutput>;
+} = SSMClient.prototype;
+const arn = 'arn:aws:ssm:ap-northeast-1:123456789012:parameter/signer-a/token';
 beforeEach(() => {
   vi.stubEnv('APPROVAL_API_ORIGIN', 'https://approvals.invalid');
-  vi.stubEnv('APPROVAL_SIGNER_TOKEN', 'signer-a-test');
+  vi.stubEnv('APPROVAL_TOKEN_PARAMETER_ARN', arn);
+  vi.spyOn(ssm, 'send').mockResolvedValue({
+    $metadata: {},
+    Parameter: { Type: 'SecureString', ARN: arn, Value: 'test' },
+  });
   vi.stubEnv('BITCOIN_NETWORK', 'testnet');
   vi.stubGlobal('fetch', lookup);
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   lookup.mockReset();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
@@ -51,9 +65,17 @@ describe('requireApproval', () => {
   it.each(['signer-a-test', 'signer-b-test'])(
     '各署名者が自身の資格情報で照会する %s',
     async (token) => {
-      vi.stubEnv('APPROVAL_SIGNER_TOKEN', token);
+      const name = arn.replace('signer-a', token);
+      vi.stubEnv('APPROVAL_TOKEN_PARAMETER_ARN', name);
+      vi.mocked(ssm.send).mockResolvedValueOnce({
+        $metadata: {},
+        Parameter: { Type: 'SecureString', ARN: name, Value: token },
+      });
       lookup.mockResolvedValue(Response.json(approved));
       await requireApproval(target);
+      const command = vi.mocked(ssm.send).mock.calls[0][0];
+      expect(command).toBeInstanceOf(GetParameterCommand);
+      expect(command.input).toEqual({ Name: name, WithDecryption: true });
       const [url, options] = lookup.mock.calls[0];
       expect(url).toBe(
         'https://approvals.invalid/internal/approvals/request-1/plan-1',
@@ -128,6 +150,23 @@ describe('requireApproval', () => {
     ).rejects.toMatchObject({ status: 409 });
     expect(lookup).not.toHaveBeenCalled();
   });
+  it('SSM取得失敗や別パラメータ、平文を拒否する', async () => {
+    vi.mocked(ssm.send)
+      .mockRejectedValueOnce(new Error('sensitive data'))
+      .mockResolvedValueOnce({
+        $metadata: {},
+        Parameter: { ARN: arn, Value: 'test', Type: 'String' },
+      })
+      .mockResolvedValueOnce({
+        $metadata: {},
+        Parameter: { ARN: arn + '-other', Value: 'test', Type: 'SecureString' },
+      });
+    for (let i = 0; i < 3; i++)
+      await expect(requireApproval(target)).rejects.toThrow(
+        'Approval unavailable',
+      );
+    expect(lookup).not.toHaveBeenCalled();
+  });
   it('不正な接続先や資格情報では送信しない', async () => {
     for (const origin of [
       'https://user@approvals.invalid',
@@ -141,7 +180,7 @@ describe('requireApproval', () => {
       });
     }
     vi.stubEnv('APPROVAL_API_ORIGIN', 'https://approvals.invalid');
-    vi.stubEnv('APPROVAL_SIGNER_TOKEN', '');
+    vi.stubEnv('APPROVAL_TOKEN_PARAMETER_ARN', '');
     await expect(requireApproval(target)).rejects.toMatchObject({
       status: 500,
     });
