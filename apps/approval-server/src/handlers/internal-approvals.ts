@@ -1,4 +1,13 @@
-import { Body, Controller, HttpCode, Inject, Post } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Header,
+  Param,
+  HttpCode,
+  Inject,
+  Post,
+} from '@nestjs/common';
 import type { ApprovalTarget } from 'types';
 import { Services } from '../auth/auth.guard.js';
 import { ApprovalRepository } from '../repositories/approval-repository.js';
@@ -9,6 +18,16 @@ export class InternalApprovals {
   constructor(
     @Inject(ApprovalRepository) private readonly repository: ApprovalRepository,
   ) {}
+
+  @Get(':requestId/:planId')
+  @Services('wallet', 'signer-a', 'signer-b')
+  @Header('Cache-Control', 'no-store')
+  detail(
+    @Param('requestId') requestId: string,
+    @Param('planId') planId: string,
+  ) {
+    return this.repository.get(requestId, planId);
+  }
 
   @Post()
   @Services('wallet')

@@ -104,36 +104,79 @@ describe('AppController (e2e)', () => {
     await get('/internal/submit', 'a-token').expect(401);
   });
 
-  it('ウォレットのみが同一内容で再提出でき、不整合な案を拒否する', async () => {
-    const target = {
-      request_id: 'request',
-      wallet_id: 'wallet',
-      requested_by: 'alice',
-      destination: 'tb1qqqqsyqcyq5rqwzqfpg9scrgwpugpzysnl25zw8',
-      amount_sats: 1000,
-      fee_rate_sat_vb: 1,
-      plan: {
-        id: 'plan',
-        network: 'testnet',
-        inputs: [
-          {
-            txid: 'a'.repeat(64),
-            vout: 0,
-            chain: 0,
-            address_index: 0,
-            value_sats: 1200,
-          },
-        ],
-        change: null,
-        fee_sats: 200,
-        psbt: 'cHNidP8A',
-      },
+  const target = {
+    request_id: 'request',
+    wallet_id: 'wallet',
+    requested_by: 'alice',
+    destination: 'tb1qqqqsyqcyq5rqwzqfpg9scrgwpugpzysnl25zw8',
+    amount_sats: 1000,
+    fee_rate_sat_vb: 1,
+    plan: {
+      id: 'plan',
+      network: 'testnet',
+      inputs: [
+        {
+          txid: 'a'.repeat(64),
+          vout: 0,
+          chain: 0,
+          address_index: 0,
+          value_sats: 1200,
+        },
+      ],
+      change: null,
+      fee_sats: 200,
+      psbt: 'cHNidP8A',
+    },
+  };
+  const submit = (body: object, token = 'wallet-token') =>
+    request(app.getHttpServer())
+      .post('/internal/approvals')
+      .auth(token, { type: 'bearer' })
+      .send(body);
+  it('本人も承認対象を閲覧でき、内部サービスのみが入力とPSBTを取得できる', async () => {
+    await submit(target).expect(200);
+    const full = { ...target, status: 'pending', decisions: [] };
+    const view = {
+      ...full,
+      plan: { id: 'plan', network: 'testnet', fee_sats: 200, change: null },
     };
-    const submit = (body: object, token = 'wallet-token') =>
-      request(app.getHttpServer())
-        .post('/internal/approvals')
-        .auth(token, { type: 'bearer' })
-        .send(body);
+    const path = '/approvals/request/plan';
+    await get('/approvals', 'user-token')
+      .expect('Cache-Control', 'no-store')
+      .expect(200, [view]);
+    await get(path, 'user-token')
+      .expect('Cache-Control', 'no-store')
+      .expect(200, view);
+    for (const token of ['wallet-token', 'a-token', 'b-token']) {
+      await get('/internal' + path, token)
+        .expect('Cache-Control', 'no-store')
+        .expect(200, full);
+      await get(path, token).expect(401);
+    }
+    await get('/internal' + path, 'user-token').expect(401);
+    await request(app.getHttpServer()).get('/approvals').expect(401);
+    verify.mockResolvedValueOnce({
+      ...approver,
+      'cognito:groups': ['wallet-admin'],
+    });
+    await get(path, 'user-token').expect(403);
+  });
+
+  it('未登録、対象外、差し替え済みの案を返さない', async () => {
+    await submit(target).expect(200);
+    await submit({ ...target, plan: { ...target.plan, id: 'next' } }).expect(
+      200,
+    );
+    for (const pair of ['request/plan', 'another/next', 'request/unknown']) {
+      await get('/approvals/' + pair, 'user-token').expect(404);
+      await get('/internal/approvals/' + pair, 'a-token').expect(404);
+    }
+    const { body } = await get('/approvals', 'user-token').expect(200);
+    expect(body).toHaveLength(1);
+    expect(body[0].plan.id).toBe('next');
+  });
+
+  it('ウォレットのみが同一内容で再提出でき、不整合な案を拒否する', async () => {
     await submit(target, 'a-token').expect(403);
     await submit(target, 'user-token').expect(401);
     await submit({ ...target, request_id: '..' }).expect(400);

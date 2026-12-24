@@ -1,3 +1,4 @@
+import { Approvals } from './handlers/approvals.js';
 import { InternalApprovals } from './handlers/internal-approvals.js';
 import { ApprovalRepository } from './repositories/approval-repository.js';
 import { APP_GUARD } from '@nestjs/core';
@@ -21,7 +22,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
       serviceId: 'approval-server',
     }),
   ],
-  controllers: [AppController, InternalApprovals],
+  controllers: [AppController, Approvals, InternalApprovals],
   providers: [
     ApprovalRepository,
     AppService,
