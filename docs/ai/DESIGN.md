@@ -17,3 +17,17 @@
 - 送金案は一意な id、network、inputs、fee_sats、change、psbt を持つ。入力は txid、vout、value_sats、chain、address_index を保持する。change はお釣りなしなら null、それ以外は address、address_index、value_sats を持つ。psbt は Base64 で保存する。
 - 承認側で申請者、申請ID、ウォレットID、宛先、金額、手数料率と送金案を一緒に保存する。判断時は表示した案のIDを再確認し、別の内容に対して以前の判断を使わない。
 - approval-server は既定で承認者のアクセストークンを検証する。内部APIでは wallet、signer-a、signer-b の資格情報を分け、各操作の許可先を限定する。認証設定が不足するときは許可しない。
+
+## 承認API
+
+承認対象（ApprovalTarget）は request_id、wallet_id、requested_by、destination、amount_sats、fee_rate_sat_vb、plan を持つ。plan は未署名PSBTを含む保存済みの TransferPlan とする。承認記録（ApprovalRecord）は対象に status（pending、approved、rejected）と decisions を加える。各判断は username、decision（approve、reject）、decided_at を持つ。
+
+| 操作 | 経路 | 利用者 |
+| --- | --- | --- |
+| 送金案を提出 | `POST /internal/approvals` | wallet |
+| 現在の対象と結果を照合 | `GET /internal/approvals/:requestId/:planId` | wallet、signer-a、signer-b |
+| 未確定の対象を一覧取得 | `GET /approvals` | approver |
+| 内容と判断履歴を取得 | `GET /approvals/:requestId/:planId` | approver |
+| 判断を記録 | `POST /approvals/:requestId/:planId/decisions` | 申請者以外の approver |
+
+判断リクエストの本文は decision のみ。判断者は検証済みの認証情報から得る。1申請に対して有効な案は1件。同じIDで内容が変わった場合は拒否し、過去の案の再送で現在の案を置き換えない。
