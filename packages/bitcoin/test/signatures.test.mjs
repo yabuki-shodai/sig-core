@@ -1,6 +1,7 @@
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { verifyPartialSignatures } from "../src/index.ts";
+import { buildPsbt, finalizeTransaction, verifyPartialSignatures } from "../src/index.ts";
 import fixture from "./fixtures/signing.json" with { type: "json" };
 
 // テスト用の2鍵で受取・お釣りの2入力に署名した固定データ。
@@ -65,4 +66,39 @@ test("承認された内容とPSBTの不一致を拒否する", () => {
       verifyPartialSignatures({ ...request, target: { ...target, ...override } }, "A", A),
     );
   }
+});
+
+test("2入力の確定取引を署名の到着順によらず再現する", () => {
+  const result = finalizeTransaction(request, { A, B });
+  assert.equal(result.txid, "4e1fa518346cf9acf0493b96dcafedc224cf1141157cce543ac3e2c56037117f");
+  // 固定データから各入力の公開鍵順に Witness を組み立てた取引の SHA-256。
+  assert.equal(
+    createHash("sha256").update(result.raw_tx, "hex").digest("hex"),
+    "f4c1e786ed55ec2defbdcfd770e7c9ec1ccbd8da0b1e747665c47f51ec3814c1",
+  );
+  assert.deepEqual(
+    finalizeTransaction(request, { B, A: { ...A, signatures: [second, first] } }),
+    result,
+  );
+});
+
+test("片方のみ、同じ署名者の使い回し、別の案、誤署名では確定できない", () => {
+  for (const responses of [
+    { A },
+    { B },
+    { A, B: A },
+    { A, B: { ...B, plan_id: "another" } },
+    { A: { ...A, signatures: [first, { ...second, signature: first.signature }] }, B },
+  ])
+    assert.throws(() => finalizeTransaction(request, responses));
+
+  const changed = structuredClone(request);
+  changed.target.destination = changed.target.plan.change.address;
+  changed.target.plan.psbt = buildPsbt(
+    changed.signers.A,
+    changed.signers.B,
+    changed.target,
+    changed.target.plan,
+  );
+  assert.throws(() => finalizeTransaction(changed, { A, B }), /Invalid partial signature/);
 });

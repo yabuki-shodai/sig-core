@@ -72,3 +72,27 @@ export function verifyPartialSignatures(
   }
   return { request_id: target.request_id, plan_id: plan.id, signer_id: signer.id, signatures };
 }
+
+export function finalizeTransaction(
+  request: SigningRequest,
+  responses: Partial<Record<"A" | "B", SigningResponse>>,
+): { txid: string; raw_tx: string } {
+  const a = verifyPartialSignatures(request, "A", responses.A);
+  const b = verifyPartialSignatures(request, "B", responses.B);
+  const tx = Transaction.fromPSBT(Buffer.from(request.target.plan.psbt, "base64"));
+  const approved = Buffer.from(tx.unsignedTx);
+  for (let i = 0; i < tx.inputsLength; i++) {
+    tx.updateInput(i, {
+      partialSig: [a.signatures[i], b.signatures[i]].map(({ public_key, signature }) => [
+        Buffer.from(public_key, "hex"),
+        Buffer.from(signature, "hex"),
+      ]),
+    });
+  }
+  tx.finalize();
+  const raw = tx.extract();
+  const final = Transaction.fromRaw(raw);
+  // 全入力がネイティブ P2WSH なので、Witness を除いた取引は承認時と同一になる。
+  if (!approved.equals(final.toBytes(true, false))) throw new Error("Final transaction mismatch");
+  return { txid: final.id, raw_tx: Buffer.from(raw).toString("hex") };
+}
