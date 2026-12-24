@@ -46,8 +46,8 @@
 - [x] [031 Bitcoinネットワークへの送信処理を作る](031-broadcast-client.md)
 - [x] [032 送金申請から確定済み取引を送信する](032-broadcast-transfer.md)
 - [x] [033 送信結果が不明な取引を照会する](033-reconcile-broadcast.md)
-- [ ] [034 送信後の承認数と失敗を追跡する](034-confirmation-tracking.md)
-- [ ] [035 申請画面で送金結果を確認する](035-transfer-status-ui.md)
+- [x] [034 送信後の承認数と失敗を追跡する](034-confirmation-tracking.md)
+- [x] [035 申請画面で送金結果を確認する](035-transfer-status-ui.md)
 
 ## 結合確認と復旧
 
