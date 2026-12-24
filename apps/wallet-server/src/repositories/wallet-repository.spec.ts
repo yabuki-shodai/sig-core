@@ -1,0 +1,112 @@
+import { ConflictException, NotFoundException } from '@nestjs/common';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import type { TransferPlan } from 'types';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WalletRepository } from './wallet-repository.ts';
+
+const plan: TransferPlan = {
+  id: 'plan-1',
+  network: 'testnet',
+  inputs: [
+    {
+      txid: 'a'.repeat(64),
+      vout: 0,
+      value_sats: 2100,
+      chain: 0,
+      address_index: 0,
+    },
+  ],
+  fee_sats: 100,
+  change: { address: 'change', address_index: 0, value_sats: 1000 },
+  psbt: 'cHNidP8=',
+};
+
+describe('送金申請の保存', () => {
+  let dir: string;
+  let repo: WalletRepository;
+  let other: WalletRepository;
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'transfer-'));
+    const path = join(dir, 'wallet.sqlite');
+    vi.stubEnv('BITCOIN_NETWORK', 'testnet');
+    vi.stubEnv('WALLET_DB_PATH', path);
+    const db = new DatabaseSync(path);
+    db.exec(`
+      CREATE TABLE wallets (
+        id TEXT PRIMARY KEY, network TEXT NOT NULL, signer_pair_id TEXT NOT NULL,
+        threshold INTEGER NOT NULL, script_type TEXT NOT NULL, created_at TEXT NOT NULL
+      ) STRICT;
+      CREATE TABLE transfer_requests (
+        id TEXT PRIMARY KEY, wallet_id TEXT NOT NULL REFERENCES wallets(id),
+        destination TEXT NOT NULL, amount_sats INTEGER NOT NULL,
+        fee_rate_sat_vb INTEGER NOT NULL, requested_by TEXT NOT NULL,
+        created_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending'
+      ) STRICT;
+      INSERT INTO wallets VALUES ('w','testnet','A+B',2,'p2wsh',CURRENT_TIMESTAMP);
+      INSERT INTO transfer_requests VALUES ('r','w','dest',1000,1,'admin',CURRENT_TIMESTAMP,'pending');
+    `);
+    db.close();
+    repo = new WalletRepository();
+    other = new WalletRepository();
+  });
+
+  afterEach(() => {
+    repo.onModuleDestroy();
+    other.onModuleDestroy();
+    vi.unstubAllEnvs();
+    rmSync(dir, { recursive: true });
+  });
+
+  it('既存のウォレットと申請を残し、別接続で保存済みの案を読める', () => {
+    expect(repo.findPair()).toEqual({ id: 'w' });
+    expect(repo.getTransfer('w', 'r')).toMatchObject({
+      status: 'pending',
+      destination: 'dest',
+      amount_sats: 1000,
+    });
+    expect(repo.getTransferPlan('w', 'r')).toBeNull();
+    repo.saveTransferPlan('w', 'r', () => plan);
+    expect(other.getTransfer('w', 'r').status).toBe('prepared');
+    expect(other.getTransferPlan('w', 'r')).toEqual(plan);
+    expect(other.getTransferPlan('other', 'r')).toBeNull();
+    expect(() => other.getTransfer('other', 'r')).toThrow(NotFoundException);
+  });
+
+  it('同じ状態を読んだ二つの接続の一方だけが更新できる', () => {
+    repo.saveTransferPlan('w', 'r', () => plan);
+    const before = other.getTransfer('w', 'r').status;
+    repo.transitionTransfer('w', 'r', 'prepared', 'awaiting_approval');
+    expect(() =>
+      other.transitionTransfer('w', 'r', before, 'awaiting_approval'),
+    ).toThrow(ConflictException);
+    expect(() =>
+      other.saveTransferPlan('w', 'r', () => ({ ...plan, id: 'second' })),
+    ).toThrow(ConflictException);
+    expect(other.getTransferPlan('w', 'r')).toEqual(plan);
+  });
+
+  it('保存が失敗すると申請状態も戻る', () => {
+    expect(() =>
+      repo.saveTransferPlan('w', 'r', () => ({ ...plan, network: 'mainnet' })),
+    ).toThrow(ConflictException);
+    expect(repo.getTransfer('w', 'r').status).toBe('pending');
+    expect(repo.getTransferPlan('w', 'r')).toBeNull();
+    repo.saveTransferPlan('w', 'r', () => plan);
+    expect(repo.getTransferPlan('w', 'r')).toEqual(plan);
+  });
+
+  it('送金案なしの遷移や承認前の署名を拒否する', () => {
+    expect(() =>
+      repo.transitionTransfer('w', 'r', 'pending', 'prepared'),
+    ).toThrow(ConflictException);
+    repo.saveTransferPlan('w', 'r', () => plan);
+    expect(() =>
+      repo.transitionTransfer('w', 'r', 'prepared', 'signing'),
+    ).toThrow(ConflictException);
+    expect(repo.getTransfer('w', 'r').status).toBe('prepared');
+  });
+});

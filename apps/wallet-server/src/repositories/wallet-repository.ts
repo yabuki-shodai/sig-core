@@ -11,8 +11,9 @@ import type {
   TransferRequest,
 } from '../dto/transfer-request.ts';
 import type { WalletResponse } from '../dto/wallet-response.ts';
-import type { KeyInfo } from 'types';
+import type { KeyInfo, TransferPlan, TransferStatus } from 'types';
 
+import { canTransitionTransfer } from '../services/transfer-states.ts';
 import { bitcoinNetwork } from '../configs/bitcoin.ts';
 
 const schema = (network: ReturnType<typeof bitcoinNetwork>) => `
@@ -30,6 +31,13 @@ const schema = (network: ReturnType<typeof bitcoinNetwork>) => `
     fee_rate_sat_vb INTEGER NOT NULL CHECK(fee_rate_sat_vb>0),
     requested_by TEXT NOT NULL, created_at TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'pending'
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS transfer_plans (
+    request_id TEXT PRIMARY KEY REFERENCES transfer_requests(id),
+    plan TEXT NOT NULL CHECK(json_valid(plan)),
+    id TEXT GENERATED ALWAYS AS (json_extract(plan, '$.id')) UNIQUE NOT NULL,
+    CHECK(json_extract(plan, '$.network') IS '${network}'),
+    CHECK(json_array_length(plan, '$.inputs') IS NOT NULL AND json_array_length(plan, '$.inputs')>0)
   ) STRICT;
   CREATE TABLE IF NOT EXISTS wallet_signers (
     wallet_id TEXT NOT NULL REFERENCES wallets(id), slot TEXT NOT NULL CHECK(slot IN ('A','B')),
@@ -93,6 +101,75 @@ export class WalletRepository implements OnModuleDestroy {
         'SELECT * FROM transfer_requests WHERE wallet_id=? ORDER BY rowid DESC',
       )
       .all(walletId) as TransferRequest[];
+  }
+
+  getTransfer(walletId: string, requestId: string) {
+    const request = this.db
+      .prepare('SELECT * FROM transfer_requests WHERE wallet_id=? AND id=?')
+      .get(walletId, requestId);
+    if (!request) throw new NotFoundException();
+    return request as TransferRequest;
+  }
+
+  getTransferPlan(walletId: string, requestId: string): TransferPlan | null {
+    const row = this.db
+      .prepare(
+        `SELECT p.plan FROM transfer_plans p
+         JOIN transfer_requests r ON r.id=p.request_id
+         WHERE r.wallet_id=? AND r.id=?`,
+      )
+      .get(walletId, requestId);
+    return row ? (JSON.parse(String(row.plan)) as TransferPlan) : null;
+  }
+
+  saveTransferPlan(
+    walletId: string,
+    requestId: string,
+    build: () => TransferPlan,
+  ) {
+    const db = this.db;
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      this.updateStatus(walletId, requestId, 'pending', 'prepared');
+      const plan = build();
+      if (plan.network !== bitcoinNetwork())
+        throw new ConflictException('Network mismatch');
+      db.prepare('INSERT INTO transfer_plans(request_id, plan) VALUES(?, ?)').run(
+        requestId,
+        JSON.stringify(plan),
+      );
+      db.exec('COMMIT');
+      return plan;
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  transitionTransfer(
+    walletId: string,
+    requestId: string,
+    from: TransferStatus,
+    to: TransferStatus,
+  ) {
+    // prepared への遷移は送金案の保存と同時に行う。
+    if (from === 'pending' || !canTransitionTransfer(from, to))
+      throw new ConflictException('Invalid transfer transition');
+    this.updateStatus(walletId, requestId, from, to);
+  }
+
+  private updateStatus(
+    walletId: string,
+    requestId: string,
+    from: TransferStatus,
+    to: TransferStatus,
+  ) {
+    const result = this.db
+      .prepare(
+        'UPDATE transfer_requests SET status=? WHERE wallet_id=? AND id=? AND status=?',
+      )
+      .run(to, walletId, requestId, from);
+    if (!result.changes) throw new ConflictException('Transfer status changed');
   }
 
   private readWallet(id: string) {
