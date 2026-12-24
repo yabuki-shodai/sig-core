@@ -19,11 +19,13 @@
     "@aws-sdk/client-dynamodb": "^3.0.0",
     "@aws-sdk/client-kms": "^3.0.0",
     "@scure/bip32": "^2.2.0",
+    "@scure/btc-signer": "2.5.0",
     "bitcoin": "workspace:*",
     "types": "workspace:*"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
+    "@noble/curves": "2.5.0",
     "@types/aws-lambda": "^8.10.0",
     "@types/node": "^24.0.0",
     "esbuild": "^0.28.0",
