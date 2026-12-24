@@ -9,7 +9,7 @@ import {
   ReloadButton,
   SectionPanel,
 } from "@/components/common";
-import PrepareForm from "@/components/transfer-requests/prepare-form";
+import PlanForm from "@/components/transfer-requests/plan-form";
 import { requireAccessToken } from "@/cookies";
 import { transferStatuses } from "@/dto/transfer-request";
 import { handleCurrentUserError } from "@/errors/auth-error";
@@ -89,10 +89,17 @@ export default async function Page({ params }: { params: Promise<{ requestId: st
         ) : (
           <SectionPanel title="送金案">
             <p className="mt-4 text-muted">送金案は未作成です。</p>
-            {user.admin === true && <PrepareForm walletId={wallet.id} requestId={row.id} />}
           </SectionPanel>
         )}
       </div>
+      {user.admin === true && (row.status === "pending" || row.status === "prepared") && (
+        <PlanForm
+          key={row.status}
+          walletId={wallet.id}
+          requestId={row.id}
+          operation={row.status === "pending" ? "prepare" : "submit"}
+        />
+      )}
     </>
   );
 }

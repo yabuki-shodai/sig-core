@@ -30,9 +30,14 @@ export class TransferRequestClient {
     return parseDetail(await response.json(), walletId, requestId, config.bitcoinNetwork);
   }
 
-  async prepare(token: string, walletId: string, requestId: string) {
+  async updatePlan(
+    token: string,
+    walletId: string,
+    requestId: string,
+    operation: "prepare" | "submit",
+  ) {
     await backendClient.fetch(
-      `/wallets/${encodeURIComponent(walletId)}/transfer-requests/${encodeURIComponent(requestId)}/prepare`,
+      `/wallets/${encodeURIComponent(walletId)}/transfer-requests/${encodeURIComponent(requestId)}/${operation}`,
       {
         method: "POST",
         headers: {

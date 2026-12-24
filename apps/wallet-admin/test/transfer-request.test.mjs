@@ -46,3 +46,11 @@ test("申請やネットワークの不一致、送金案の欠落、不正な�
   ])
     assert.throws(() => parse({ ...row, ...invalid }), SyntaxError);
 });
+
+test("承認待ちになっても同じ送金案IDと表示内容を保持する", () => {
+  const prepared = parse({ ...row, status: "prepared", plan });
+  const submitted = parse({ ...row, status: "awaiting_approval", plan });
+  assert.equal(submitted.status, "awaiting_approval");
+  assert.equal(submitted.plan.id, "plan");
+  assert.deepEqual(submitted.plan, prepared.plan);
+});

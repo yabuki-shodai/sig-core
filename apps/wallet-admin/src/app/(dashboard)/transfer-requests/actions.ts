@@ -37,16 +37,28 @@ export async function submitTransfer(walletId: string, form: FormData) {
   return null;
 }
 
-export async function prepareTransfer(walletId: string, requestId: string) {
+export async function updatePlan(
+  walletId: string,
+  requestId: string,
+  operation: "prepare" | "submit",
+) {
   const token = await requireAccessToken();
   if (!(await headers()).get("origin")) return WalletError.InvalidOrigin;
+  if (operation !== "prepare" && operation !== "submit") return WalletError.InvalidResponse;
   if (![walletId, requestId].every((id) => typeof id === "string" && /^[a-z0-9-]+$/i.test(id)))
     return WalletError.InvalidResponse;
 
   try {
-    await transferRequestClient.prepare(token, walletId, requestId);
+    await transferRequestClient.updatePlan(token, walletId, requestId, operation);
   } catch (error) {
-    const message = walletMessage(error, "POST /wallets/:id/transfer-requests/:requestId/prepare");
+    const message = walletMessage(
+      error,
+      `POST /wallets/:id/transfer-requests/:requestId/${operation}`,
+    );
+    if (operation === "submit") {
+      if (error instanceof ApiError && error.status < 500) return message;
+      return "承認依頼の結果を確認できません。再読み込みし、送金案作成済みのままなら同じ案で再試行してください。";
+    }
     if (error instanceof ApiError && error.status === 409 && !error.code)
       return "送金案を作成できません。利用可能な残高と申請の状態を確認してください。";
     return message;
